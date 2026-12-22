@@ -1,0 +1,64 @@
+# tplink-sg1024de-firmware
+
+Patches for the TL-SG1024DE v7.0 (Realtek RTL838x) stock firmware.
+
+## Image format
+
+| Offset | Size | Field |
+|---|---|---|
+| 0x0 | 4 | CRC32 (zlib) of bytes 0x10..0xF7000 |
+| 0x4 | 4 | length of file minus 16 |
+| 0x8 | 4 | flags, `1DFFFFFF` (top byte is a PHY compatibility mask) |
+| 0xC | 4 | magic `24444507` |
+| 0x10 | | MIPS32 big-endian code, runs in place at 0xBFC08010 |
+
+There is no signature. Flash is 2 MB, mapped at 0xB4000000: bootloader 0x0, running image 0x8000,
+uploaded image 0x100000, device signature 0x1FC006, settings 0x1FE000.
+
+## Build 1: flash dump
+
+Two login-protected help pages return raw flash instead of help text:
+`/help/IpSettingHelpRpm.htm` gives 0x0..0x8000 (bootloader) and
+`/help/UserAccountHelpRpm.htm` gives 0x1F0000..0x200000 (signature and settings, including the password).
+
+Its dumps are in `backup/` (copy in `~/Projects/_archive/tplink-switch-backup/`). Do not run
+`tools/flash_and_dump.sh` again: it overwrites them. Use `tools/flash.sh` for everything else.
+
+## Build 2: MAC table (on the switch since 2026-12-22)
+
+- `/MacTableRpm.htm?p=N` (login required) lists learned unicast MACs. N = 0..7 are 1024 hash slots each, 8 is
+  the overflow area. `tools/mactable.sh` fetches all nine. Without `p` it scans everything in one go.
+- Hardware port + 1 = front-panel port (checked live on 7 ports). The `vid` column is 0 on this switch;
+  `fid` is 001 for every entry, probably the VLAN. Unconfirmed until a second VLAN exists.
+- Each slice takes about 0.86 s and blocks the switch's management CPU meanwhile (pings to it rose to 0.8 s).
+- TDDP (UDP 1040, accepts MAC/signature writes) is no longer started. Verified in the image only: the switch
+  sends no ICMP for closed ports, so a probe cannot tell.
+- It replaces the IP-setting help page, so that help link is dead. `src/mactable.c`, `tools/build2.py`.
+- Tests: `tools/emu_build2.py` (page), `tools/emu_upload.py build/build2.bin` (the upload itself).
+
+## Bootloader (from the dump)
+
+Runs the image at 0x8000 if its length and flag bit 0 look sane, **without checking its CRC**. Otherwise it
+CRC-checks the uploaded copy at 0x100000 and restores from it. An image that crashes at startup is therefore
+not recovered: keep new code out of the startup path.
+
+It copies the header first, so **losing power during that copy also leaves a dead switch** (about a minute after
+every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing power during the upload is harmless.
+
+## Emulator
+
+`emu/` is a MIPS and RTL8382 emulator in Rust. It runs the real bootloader and unmodified firmware images.
+
+    tools/emu.sh                    # stock firmware, web page on http://127.0.0.1:8027 after about 6 s
+    tools/emu.sh build/build2.bin   # another image; settings persist until --fresh or a new image
+    tools/emu_e2e.sh [image]        # 8 end-to-end tests in about 20 s, never touches the real switch
+
+Extra options go in `EMU_ARGS`: `--mac SLOT,MAC,HWPORT,VLAN`, `--cut N` (power cut after N flash operations),
+`--trace` (chip registers), `--log-packets`, `--watch ADDR`. It needs the dumps in `backup/`, so it uses the real
+password. It has its own network through `passt` and is reachable from this computer only.
+
+Modelled: CPU, RAM, flash commands, serial, timers, interrupts, port-chip access, internal tables, packet DMA, reset.
+Not modelled: traffic between ports, MAC learning, port counters, real flash timing, ESCP from the host (UDP is not
+forwarded). One link (port 1) is up. The device signature check is answered by the emulator, because it depends on
+the real flash chip's unique ID. Unknown chip registers just read back what was written, so a test that passes here
+still needs a check on the real switch.

@@ -1,0 +1,9 @@
+.venv/
+stock/
+build/
+backup/
+.env*
+!.env.example
+__pycache__/
+*.log
+target/
