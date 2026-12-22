@@ -46,3 +46,5 @@ The nonce changes when the switch restarts and when more than 8 clients have use
 - The key is inside the firmware image. `api.key` and `build/build3.bin` are secrets, and the stock updater sends the
   image unencrypted. A new key needs a new image.
 - State lives in RAM above the stack (0xBF01FA00). In the emulator the stock firmware never touches it; not yet confirmed on the switch.
+
+Firmware updates: [UPDATES.md](UPDATES.md).

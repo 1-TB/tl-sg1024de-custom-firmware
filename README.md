@@ -45,13 +45,16 @@ not recovered: keep new code out of the startup path.
 It copies the header first, so **losing power during that copy also leaves a dead switch** (about a minute after
 every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing power during the upload is harmless.
 
-## Build 3: API and web manager (emulator only so far)
+## Build 3: API and web manager (on the real switch since 2026-12-22; changes and updates tested only in the emulator)
 
 `tools/build3.py` adds a signed JSON API with automatic undo ([docs/API.md](docs/API.md)) and a new web manager at `/ui`
 (`web/index.html`, which also works opened from disk) to build 2. The stock pages stay. It creates `api.key` on first use.
 
     EMU_ARGS="--link 104d" tools/emu.sh build/build3.bin    # then open http://127.0.0.1:8027/ui
-    tools/test_build3.sh                                    # API, signing and browser tests
+    tools/test_build3.sh                                    # API, signing, browser and update tests
+    tools/test_powercut.py                                  # power loss at any point of an install or update
+
+It also brings its own updater with a trial start and automatic return to the last good version: [docs/UPDATES.md](docs/UPDATES.md).
 
 ## Emulator
 
@@ -59,7 +62,7 @@ every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing po
 
     tools/emu.sh                    # stock firmware, web page on http://127.0.0.1:8027 after about 6 s
     tools/emu.sh build/build2.bin   # another image; settings persist until --fresh or a new image
-    tools/emu_e2e.sh [image]        # 8 end-to-end tests in about 20 s, never touches the real switch
+    tools/emu_e2e.sh [image]        # end-to-end tests in about 20 s, never touches the real switch
 
 Extra options go in `EMU_ARGS`: `--mac SLOT,MAC,HWPORT,VLAN`, `--cut N` (power cut after N flash operations),
 `--link HEXMASK` (linked ports, with rising counters), `--trace` (chip registers), `--log-packets`, `--watch ADDR`. It needs the dumps in `backup/`, so it uses the real

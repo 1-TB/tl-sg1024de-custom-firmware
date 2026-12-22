@@ -77,7 +77,7 @@ impl Cpu {
                 10 => if b == 0 { self.r[rd] = a },
                 11 => if b != 0 { self.r[rd] = a },
                 12 => self.exception(8, pc, slot),
-                13 => self.fault = Some(format!("break {:x}", i >> 6 & 0xFFFFF)),
+                13 => { eprintln!("[crash at {pc:08x}]"); self.exception(9, pc, slot) }
                 15 => {}
                 16 => self.r[rd] = self.hi, 17 => self.hi = a, 18 => self.r[rd] = self.lo, 19 => self.lo = a,
                 24 => { let p = (a as i32 as i64 * b as i32 as i64) as u64; self.hi = (p >> 32) as u32; self.lo = p as u32 }

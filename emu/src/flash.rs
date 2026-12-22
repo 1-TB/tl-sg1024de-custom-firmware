@@ -1,9 +1,9 @@
 //! 2 MB SPI NOR flash behind the RTL838x SPI controller (SFCR, SFCR2, SFCSR, SFDR at 0x1200..0x120C).
-pub struct Flash { pub data: Vec<u8>, csr: u32, cs: bool, cmd: Vec<u8>, wel: bool, pub uid: [u8; 16], pub erases: u64, pub programs: u64, pub log: Vec<(u8, u32)>, pub unknown: Vec<u8> }
+pub struct Flash { pub data: Vec<u8>, csr: u32, cs: bool, cmd: Vec<u8>, wel: bool, pub uid: [u8; 16], pub erases: u64, pub programs: u64, pub log: Vec<(u8, u32, Vec<u8>)>, pub keep: bool, pub unknown: Vec<u8>, pub tear: u64 }
 impl Flash {
     pub fn ops(&self) -> u64 { self.erases + self.programs }
     pub fn new(mut data: Vec<u8>) -> Self { data.resize(0x20_0000, 0xFF);
-        Flash { data, csr: 0, cs: false, cmd: vec![], wel: false, uid: *b"EMULATED-FLASH-1", erases: 0, programs: 0, log: vec![], unknown: vec![] } }
+        Flash { data, csr: 0, cs: false, cmd: vec![], wel: false, uid: *b"EMULATED-FLASH-1", erases: 0, programs: 0, log: vec![], keep: false, unknown: vec![], tear: 0 } }
     fn addr(&self) -> usize { (self.cmd[1] as usize) << 16 | (self.cmd[2] as usize) << 8 | self.cmd[3] as usize }
     fn select(&mut self, on: bool) {
         if self.cs && !on { self.finish() }
@@ -15,10 +15,11 @@ impl Flash {
         match op {
             0x06 => self.wel = true, 0x04 => self.wel = false,
             0x02 if self.wel && self.cmd.len() > 4 => { let a = self.addr() % 0x20_0000; let page = a & !0xFF; // program: AND into the page, wrapping inside it
-                for (i, b) in self.cmd[4..].to_vec().into_iter().enumerate() { self.data[page | (a + i) & 0xFF] &= b } self.programs += 1; self.wel = false; self.log.push((op, a as u32)) }
+                let half = if self.tear == self.ops() + 1 { self.cmd.len() / 2 } else { self.cmd.len() };      // power cut halfway through this page
+                for (i, b) in self.cmd[4..half.max(4)].to_vec().into_iter().enumerate() { self.data[page | (a + i) & 0xFF] &= b } self.programs += 1; self.wel = false; if self.keep { self.log.push((op, a as u32, self.cmd[4..].to_vec())) } }
             0x20 | 0x52 | 0xD8 if self.wel && self.cmd.len() >= 4 => { let n = match op { 0x20 => 0x1000, 0x52 => 0x8000, _ => 0x1_0000 }; let a = self.addr() % 0x20_0000 & !(n - 1);
-                self.data[a..a + n].fill(0xFF); self.erases += 1; self.wel = false; self.log.push((op, a as u32)) }
-            0x60 | 0xC7 if self.wel => { self.data.fill(0xFF); self.erases += 1; self.wel = false; self.log.push((op, 0)) }
+                let n = if self.tear == self.ops() + 1 { n / 2 } else { n }; self.data[a..a + n].fill(0xFF); self.erases += 1; self.wel = false; if self.keep { self.log.push((op, a as u32, self.cmd[4..].to_vec())) } }
+            0x60 | 0xC7 if self.wel => { self.data.fill(0xFF); self.erases += 1; self.wel = false; if self.keep { self.log.push((op, 0, vec![])) } }
             0x01 | 0x05 | 0x35 | 0x9F | 0x4B | 0x03 | 0x0B | 0x5A | 0x50 | 0x31 | 0x90 | 0xAB | 0x66 | 0x99 | 0xBB | 0x3B | 0x02 | 0x20 | 0x52 | 0xD8 | 0x60 | 0xC7 => {}
             _ => if !self.unknown.contains(&op) { self.unknown.push(op) },
         }

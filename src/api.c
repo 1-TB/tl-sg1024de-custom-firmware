@@ -4,7 +4,9 @@ typedef unsigned int u32; typedef unsigned short u16; typedef unsigned char u8;
 /* The compiler calls this for zeroed arrays. volatile keeps it from compiling itself into a call to memset. */
 void *memset(void *p, int v, u32 n) { volatile u8 *b = p; while (n--) *b++ = v; return p; }
 #include "sha256.h"
-#include "../build/api_config.h"    /* generated: API_KEY, UI_DATA, UI_SIZE */
+#include "../build/api_config.h"    /* generated: UI_DATA, UI_SIZE, API_BUILD */
+#include "update.h"
+#define API_KEY ((const u8 *)0xBFCFEE00)                           /* in a block of its own that updates never contain */
 
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))(addr))
 #define stock_gate   FN(0xBFC3C688, int, u8 *)
@@ -258,6 +260,81 @@ static const char *change_mode(const u8 *u, int len) {
     int on = number(u, len, "on", 0, 1, 10); if (on < 0) return "on must be 0 or 1";
     return on == is_q() ? 0 : set_vlanmode(2, on) ? "!the switch refused the VLAN mode" : 0;
 }
+/* Updates. The loader (loader.c) does everything that could leave the switch without a working image; this only fills the blank area and asks for it. */
+#define flash_chip  FN(0xBF018E58, void *, u32)
+#define flash_erase FN(0xBF01939C, int, void *, int, int)         /* first and last 4 KB sector */
+#define flash_write FN(0xBF019044, int, const void *, u32, u32)
+#define flash_crc   ((crc_fn *)0xBF01A928)
+#define restart_now FN(0xBFC28190, int, int)
+#ifndef TRIAL_SECONDS
+#define TRIAL_SECONDS 600
+#endif
+#define TICKS (*(volatile u32 *)0xBF013210)                       /* the other counter of the disabled TDDP, zeroed at startup */
+static void header_mark(u32 bit) { u32 w = *(volatile u32 *)F(8) & ~(bit << 16); flash_write(&w, F(8), 4); }
+static int page_copy(u32 from, u32 to) {                          /* 256 bytes through RAM, checked */
+    u32 b[64], x = 0; for (int i = 0; i < 64; i++) { b[i] = ((volatile u32 *)from)[i]; x |= ~b[i]; }
+    if (x) flash_write(b, to, 256);
+    for (int i = 0; i < 64; i++) if (((volatile u32 *)to)[i] != b[i]) return 0;
+    return 1;
+}
+/* Called every second by the stock main loop, in place of the call at 0xBFC37B54. A new version that nobody confirms goes away by itself. */
+int trial_tick(void) {
+#ifdef TEST_CRASH
+    if (ON_TRIAL(ST) && TICKS == 3) __asm__ volatile("break");      /* only in test images */
+#endif
+    if (ON_TRIAL(ST) && ++TICKS >= TRIAL_SECONDS) restart_now(0);
+    return FN(0xBFC3E580, int, void)();
+}
+static void update_info(out *o) {
+    u32 s = ST, t = ON_TRIAL(s); str(o, "{\"state\":"); quoted(o, t ? "trial" : !(s & NOT_REFUSED) ? "refused" : "confirmed", 10);
+    num(o, ",\"secondsLeft\":", t ? TRIAL_SECONDS - TICKS : 0); num(o, ",\"build\":", API_BUILD); str(o, ",\"image\":\""); hex(o, *(volatile u32 *)F(0), 8);
+    str(o, "\",\"knownGood\":\""); hex(o, *(volatile u32 *)G(4) - 1 < 0xF7FF0 ? *(volatile u32 *)G(0) : 0, 8); num(o, "\",\"slots\":", SLOTS); ch(o, '}');
+}
+static void update_blocks(out *o, int page) {                     /* CRC32 of 16 blocks, so the sender knows what differs. Block 0 without the header. */
+    str(o, "{\"crc\":["); for (int i = 0; i < 16 && page * 16 + i <= LAST_BLOCK; i++) { u32 b = page * 16 + i, skip = b ? 0 : 16; if (i) ch(o, ','); ch(o, '"'); hex(o, flash_crc(0, (const void *)F((b << 12) + skip), 4096 - skip), 8); ch(o, '"'); } str(o, "]}");
+}
+static const char *busy(void) {
+    u32 s = ST; return ON_TRIAL(s) ? "confirm or roll back the running version first" : !(s & NOT_REFUSED) || !(s & NOT_APPLY) ? "the last update was refused; roll back first" : pending() ? "save or undo the settings changes first" : 0;
+}
+static const char *update_data(const u8 *u, int len, const u8 *body) {    /* 256 bytes as hex in four form fields (the stock server parses every body as a form), named by their SHA-256 in the signed URL */
+    int slot = number(u, len, "slot", 0, SLOTS, 10), page = number(u, len, "page", 0, 15, 10); const u8 *h = param(u, len, "h"); const char *e = busy(); sha s; u32 b[64], x, d = 0;
+    if (e) return e;
+    if (slot < 0 || page < 0 || !h || h + 64 > u + len) return "slot must be 0 to 23, page 0 to 15 and h a SHA-256";
+    if (!body) return "the body is missing";
+    for (int i = 0; i < 64; i++) if (!from_hex(body + 2 + 8 * i + 3 * (i >> 4), 8, b + i)) return "the body must be a=..&b=..&c=..&d=.. with 128 hex digits each";
+    sha_init(&s); sha_add(&s, b, 256); sha_end(&s);
+    for (int i = 0; i < 8; i++) { if (!from_hex(h + 8 * i, 8, &x)) return "bad h"; d |= x ^ s.h[i]; }
+    if (d) return "the body does not match h";
+    u32 at = F(STASH + 4096u * slot + 256u * page);
+    if (!page) flash_erase(flash_chip(0xB4000000), 8 + (STASH >> 12) + slot, 8 + (STASH >> 12) + slot);
+    flash_write(b, at, 256); for (int i = 0; i < 64; i++) if (((volatile u32 *)at)[i] != b[i]) return "flash write failed; send this slot again from page 0";
+    return 0;
+}
+static const char *update_apply(void) {
+    const char *e = busy(); if (e) return e;
+    int c = update_check(flash_crc); if (c) return c == 1 ? "bad manifest" : c == 2 ? "a block is damaged; send it again" : "no known-good version in the spare slot; use update/promote first";
+    header_mark(NOT_APPLY); S->pending = 0; COUNTDOWN = 2; return 0;
+}
+/* Copies the running version into the spare slot, one block per call: 247 first, then down to 0. The running image stays valid all the time. */
+static const char *update_promote(const u8 *u, int len) {
+    int b = number(u, len, "block", 0, 247, 10); u32 z = 0, h[4]; const char *e = busy(); void *c = flash_chip(0xB4000000);
+    if (e) return e;
+    if (b < 0) return "block must be 0 to 247";
+    if (*(volatile u32 *)G(4)) flash_write(&z, G(4), 4);           /* from now on not a valid image */
+    flash_erase(c, 256 + b, 256 + b);
+    if (b < (STASH >> 12) || b > (MANIFEST >> 12)) for (int i = 0; i < 16; i++) { u32 at = (u32)b << 12 | i << 8;
+        if (at) { if (!page_copy(F(at), G(at))) return "flash write failed"; }
+        else { u32 p[60]; for (int k = 0; k < 60; k++) p[k] = ((volatile u32 *)F(16))[k]; flash_write(p, G(16), 240); } }
+    if (b) return 0;
+    for (int i = 0; i < 4; i++) h[i] = ((volatile u32 *)F(0))[i];
+    if (flash_crc(0, (const void *)G(16), CRC_LEN) != h[0]) return "the copy is incomplete; start again at block 247";
+    h[1] = LEN_WORD; h[2] = 0x1DFFFFFF; flash_write(h, G(0), 4); flash_write(h + 2, G(8), 8); flash_write(h + 1, G(4), 4);
+    return spare_ok(flash_crc) ? 0 : "flash write failed";
+}
+static const char *update_rollback(void) {                        /* the bootloader restores the spare slot */
+    u32 z = 0; if (!spare_ok(flash_crc)) return "no known-good version in the spare slot";
+    flash_write(&z, F(4), 4); S->pending = 0; COUNTDOWN = 2; return 0;
+}
 static int is(const u8 *p, const char *name) { while (*name) if (*p++ != (u8)*name++) return 0; return *p == '?' || *p == ' '; }
 
 __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
@@ -280,6 +357,8 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
             else if (is(p, "ports")) ports(&o);
             else if (is(p, "vlans")) vlans(&o);
             else if (is(p, "macs") && p[4] == '?' && p[5] == 'p' && p[6] == '=' && p[7] >= '0' && p[7] <= '8' && p[8] == '&') macs(&o, p[7] - '0');
+            else if (is(p, "update")) update_info(&o);
+            else if (is(p, "update/blocks")) { int g = number(p, url + len - 67 - p, "page", 0, 13, 10); if (g < 0) str(&o, "{\"error\":\"page must be 0 to 13\"}"); else update_blocks(&o, g); }
             else str(&o, "{\"error\":\"not found\"}");
             return end(&o);
         }
@@ -287,6 +366,11 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         if (undo == -2) err = "undo must be 5 to 600 seconds";
         else if (COUNTDOWN > 0 && !S->pending) err = "the switch is about to restart";
         else if (is(p, "save")) { COUNTDOWN = 0; S->pending = 0; save_config(); }
+        else if (is(p, "update/data")) err = update_data(q, n, *(const u8 **)(conn + 0x98));
+        else if (is(p, "update/apply")) err = update_apply();
+        else if (is(p, "update/confirm")) { if (ON_TRIAL(ST)) header_mark(NOT_KEPT); else err = "no version is on trial"; }
+        else if (is(p, "update/rollback")) err = update_rollback();
+        else if (is(p, "update/promote")) err = update_promote(q, n);
         else if (is(p, "restart")) { S->pending = 1; COUNTDOWN = 2; }
         else {
             const char *(*f)(const u8 *, int) = is(p, "port") ? change_port : is(p, "pvid") ? change_pvid : is(p, "vlan") ? change_vlan : is(p, "vlan/delete") ? delete_vlan : is(p, "vlan/mode") ? change_mode : 0;

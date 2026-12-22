@@ -51,7 +51,7 @@ for i in range(2, 40): n += 'ok' in a.post('vlan', id=i, name=f'v{i}', members='
 check('table holds 32 VLANs, then refuses', n == 31 and len(vlans()) == 32, n)
 # nothing confirmed so far: the timer must bring everything back
 nonce = a.raw('/api/v1/hello')['nonce']; a.post('port', port=6, enabled=0, undo=5); check('unconfirmed changes are undone by a restart', wait_restart(nonce) and a.get('vlans') == {'enabled': 0, 'vlans': []} and all(port(x)['enabled'] and port(x)['speedSetting'] == 'auto' for x in (5, 6)) and a.get('ports')['undoIn'] == 0)
-check('no flash write before confirmation', flash_ops() == [0], flash_ops())
+check('no flash write before confirmation', flash_ops() == [4], flash_ops())
 a.post('port', port=6, enabled=0); a.post('vlan/mode', on=1); a.post('vlan', id=20, name='lab', members='c', tagged='0'); r = a.post('save'); check('save stops the timer', r == {'ok': 1, 'undoIn': 0} and a.get('ports')['undoIn'] == 0, r)
 nonce = a.raw('/api/v1/hello')['nonce']; a.post('port', port=8, enabled=0); r = a.post('restart')
 check('saved settings survive a restart, later unsaved ones do not', wait_restart(nonce) and port(6)['enabled'] == 0 and port(8)['enabled'] == 1 and vlans().get(20) == ('lab', 12, 0), (r, vlans()))

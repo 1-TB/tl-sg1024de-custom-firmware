@@ -19,6 +19,11 @@ fn main() {
     let inject = |b: &mut bus::Bus| for m in &macs { switch::add_mac(b, m.0, m.1, m.2, m.3) }; inject(&mut bus);
     // --link HEXMASK: hardware ports with a cable; they also get steadily rising byte and packet counters
     let links = opt("--link").map(|x| u32::from_str_radix(&x, 16).unwrap()); if let Some(l) = links { bus.st.link = l }
+    // --cut N: power cut after N flash operations; --tear: the last one is only half done. --until ADDR: stop when the CPU gets there.
+    let until = opt("--until").map(|x| u32::from_str_radix(&x, 16).unwrap());
+    if a.iter().any(|x| x == "--tear") { bus.flash.tear = num("--cut", 0) }
+    // --log-ops FILE: every flash operation as opcode, length (2 bytes), address (4 bytes), data
+    bus.flash.keep = opt("--log-ops").is_some();
     let mut cut = num("--cut", 0); let mut resets = 1;
     let opt_reset = !a.iter().any(|x| x == "--allow-reset"); let mut last_pc = 0u32; let mut hist_pc = [(0u32, 0u32); 24]; let mut hp = 0usize;
     let t0 = std::time::Instant::now(); let mut out = std::io::stdout();
@@ -31,6 +36,7 @@ fn main() {
                 if let Some(s) = stubs.iter().find(|s| s.0 == pc) { cpu.r[2] = s.1; cpu.pc = cpu.r[31]; cpu.next = cpu.pc.wrapping_add(4); } }
             if cpu.pc == 0xBFC0_0000 && last_pc != 0 && opt_reset { cpu.fault = Some(format!("restarted from {last_pc:08x}")); break }
             if cpu.pc != last_pc.wrapping_add(4) { hist_pc[hp % 24] = (last_pc, cpu.pc); hp += 1 }
+            if until == Some(cpu.pc) { cpu.fault = Some("reached".into()); break }
             if !bus.executable(cpu.pc) { cpu.fault = Some("executing unmapped memory".into()); break }
             if cpu.pc == 0xBFC2_E9A4 { bus.ram[0x1F800..0x20000].fill(0xA5) }       // firmware entry: the bootloader's stack is abandoned here
             last_pc = cpu.pc;
@@ -46,7 +52,7 @@ fn main() {
         if realtime && cpu.insns % 100_000 < 64 { let due = std::time::Duration::from_micros(cpu.insns / bus::INSN_PER_US); if let Some(d) = due.checked_sub(t0.elapsed()) { if d.as_micros() > 500 { std::thread::sleep(d) } } }
         if cut > 0 && bus.flash.ops() >= cut { cut = 0; eprintln!("[power cut after {} flash operations]", bus.flash.ops()); bus.reset = true }
         if bus.reset { eprintln!("[reset {} at {} ms, {} flash operations]", resets, cpu.insns / bus::INSN_PER_US / 1000, bus.flash.ops()); resets += 1; if resets > 20 { cpu.fault = Some("reset loop".into()); break }
-            let mut n = bus::Bus::new(std::mem::take(&mut bus.flash.data)); (n.flash.erases, n.flash.programs, n.trace, n.now) = (bus.flash.erases, bus.flash.programs, bus.trace, bus.now); n.uart = std::mem::take(&mut bus.uart); bus = n; inject(&mut bus); if let Some(l) = links { bus.st.link = l }
+            let mut n = bus::Bus::new(std::mem::take(&mut bus.flash.data)); (n.flash.erases, n.flash.programs, n.trace, n.now) = (bus.flash.erases, bus.flash.programs, bus.trace, bus.now); n.flash.log = std::mem::take(&mut bus.flash.log); n.flash.keep = bus.flash.keep; n.uart = std::mem::take(&mut bus.uart); bus = n; inject(&mut bus); if let Some(l) = links { bus.st.link = l }
             let i = cpu.insns; cpu = cpu::Cpu::new(); cpu.insns = i; last_pc = 0; continue }
         cpu.check_compare(before); bus.tick(cpu.insns); let l = bus.irq_lines(); cpu.poll_irq(l);
         if cpu.insns % 20_000_000 < 64 { if let Some((r, st)) = bus.stats.iter_mut().filter(|(r, _)| **r >> 16 != 0x1800).max_by_key(|x| x.1.r - x.1.seen) {
@@ -72,5 +78,6 @@ fn main() {
     eprintln!("stack: {} of 6352 bytes used; above the stack: {} bytes touched by the firmware {:x?}..{:x?}", 0x1F800 - low, above.len(), above.first(), above.last());
     eprintln!("tables: {} entries", bus.st.tables.len());
     eprintln!("flash: {} erases, {} programs, unknown commands {:02x?}", bus.flash.erases, bus.flash.programs, bus.flash.unknown);
+    if let Some(f) = opt("--log-ops") { let mut v = vec![]; for (op, a, d) in &bus.flash.log { v.push(*op); v.extend((d.len() as u16).to_be_bytes()); v.extend(a.to_be_bytes()); v.extend(d) } std::fs::write(f, v).unwrap() }
     if let Some(f) = opt("--save-flash") { std::fs::write(f, &bus.flash.data).unwrap() }
 }
