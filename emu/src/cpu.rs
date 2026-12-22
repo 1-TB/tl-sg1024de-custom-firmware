@@ -15,6 +15,8 @@ impl Cpu {
             ebase: 0x8000_0000, compare: 0, badv: 0, insns: 0, count_off: 0, ll: false, slot: false, waiting: false, fault: None, cp0_other: [0; 256] }
     }
     pub fn count(&self) -> u32 { ((self.insns * 5) as u32).wrapping_add(self.count_off) }
+    /// The real CPU raises an exception for a null pointer; without this the emulator hid a crash in TP-Link's request parser.
+    pub fn bad_access(&mut self, a: u32, store: bool, pc: u32) { eprintln!("[crash at {pc:08x}: bad {} of {a:08x}]", if store { "write" } else { "read" }); self.badv = a; self.exception(if store { 3 } else { 2 }, pc, false) }
     fn exception(&mut self, code: u32, pc: u32, slot: bool) {
         if self.status & EXL == 0 {
             self.epc = if slot { pc.wrapping_sub(4) } else { pc };

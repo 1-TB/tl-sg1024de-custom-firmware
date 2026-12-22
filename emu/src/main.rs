@@ -40,7 +40,7 @@ fn main() {
             if !bus.executable(cpu.pc) { cpu.fault = Some("executing unmapped memory".into()); break }
             if cpu.pc == 0xBFC2_E9A4 && resets == 1 { bus.ram[0x1F800..0x20000].fill(0xA5) }       // firmware entry: the bootloader's stack is abandoned here
             last_pc = cpu.pc;
-            cpu.step(&mut bus); if cpu.fault.is_some() { break }
+            cpu.step(&mut bus); if let Some((a, w)) = bus.bad.take() { cpu.bad_access(a, w, last_pc) } if cpu.fault.is_some() { break }
         }
         if let Some(n) = &mut link { if cpu.insns % 6400 < 64 {
             let up = n.recv(&mut |f| { let to_us = f[0] & 1 == 1 || Some(&f[..6]) == mac(&bus.flash.data); if verbose { eprintln!("rx {} {:02x?}", f.len(), &f[..f.len().min(42)]) } if to_us && bus.nic.rx.len() < 64 { bus.nic.rx.push_back((0, f)) } });

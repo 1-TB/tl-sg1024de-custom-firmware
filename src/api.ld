@@ -1,5 +1,5 @@
 ENTRY(api_gate)
-EXTERN(trial_tick save_hook crash_entry)
+EXTERN(trial_tick save_hook crash_entry compare_type compare_upload)
 SECTIONS {
   . = 0xBFCDA100;
   .code : { *(.text.entry) *(.text*) *(.rodata*) }

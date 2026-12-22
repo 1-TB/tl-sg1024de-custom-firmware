@@ -70,6 +70,8 @@ def build(stock, number=3, extra=''):
     put(GATE_LUI, struct.pack('>I', 0x3C060000 | (CODE + 0x8000) >> 16), bytes.fromhex('3c06bfc4')); put(GATE_LOW, struct.pack('>I', 0x24C60000 | CODE & 0xFFFF), bytes.fromhex('24c6c688'))
     put(SAVE, struct.pack('>II', 0x08000000 | (sym['save_hook'] & 0x0FFFFFFF) >> 2, 0), bytes.fromhex('27bdffd8afbf0024'))     # j save_hook; nop
     put(0xBFC37B54, words(0x0C000000 | (sym['trial_tick'] & 0x0FFFFFFF) >> 2), words(0x0C000000 | (0xBFC3E580 & 0x0FFFFFFF) >> 2))
+    put(0xBFC0ECA4, words(0x0C000000 | (sym['compare_upload'] & 0x0FFFFFFF) >> 2), words(0x0C000000 | (0xBFC33C70 & 0x0FFFFFFF) >> 2))
+    put(0xBFC0EDA0, words(0x0C000000 | (sym['compare_type'] & 0x0FFFFFFF) >> 2), words(0x0C000000 | (0xBFC33C70 & 0x0FFFFFFF) >> 2))
     put(KEY, api_key())
     # the start-up data moves to the end, the loader takes its place; TP-Link's bootloader copies only this first block
     at = LOADER - BASE; data = bytes(d[at:at + DATA_LEN]); put(DATA, data); stub = loader_stub(len(ldr)); assert len(stub) == 60

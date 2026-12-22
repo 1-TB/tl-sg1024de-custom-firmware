@@ -11,7 +11,7 @@ struct Timer { data: u32, ctrl: u32, int: u32, start: u64 }
 pub struct Bus {
     pub ram: Vec<u8>, pub flash: Flash, pub sw: Vec<u32>, pub soc: BTreeMap<u32, u32>, pub pc: u32, pub now: u64,
     pub uart: Vec<u8>, pub uart_total: u64, pub uart_in: std::collections::VecDeque<u8>, uart_ier: u32, uart_lcr: u32, timers: [Timer; 5], pub stats: BTreeMap<u32, RegStat>, pub unmapped: BTreeMap<u32, RegStat>,
-    pub reset: bool, pub gpio_low: u32, pub trace: bool, pub st: crate::switch::SwitchState, pub nic: crate::nic::Nic,
+    pub reset: bool, pub bad: Option<(u32, bool)>, pub gpio_low: u32, pub trace: bool, pub st: crate::switch::SwitchState, pub nic: crate::nic::Nic,
 }
 pub const INSN_PER_US: u64 = 100; // virtual clock: 100 instructions per microsecond
 
@@ -19,7 +19,7 @@ impl Bus {
     pub fn new(flash: Vec<u8>) -> Self {
         Bus { ram: { let mut r = vec![0; RAM_SIZE]; r[0x1DF30..0x20000].fill(0xA5); r }, // stack area holds a pattern, so its use can be measured
              flash: Flash::new(flash), sw: vec![0; 0x4000], soc: BTreeMap::new(), pc: 0, now: 0, uart: vec![], uart_total: 0, uart_in: Default::default(),
-            uart_ier: 0, uart_lcr: 0, timers: Default::default(), stats: BTreeMap::new(), unmapped: BTreeMap::new(), reset: false, gpio_low: 0, trace: false, st: crate::switch::SwitchState::new(), nic: Default::default() }
+            uart_ier: 0, uart_lcr: 0, timers: Default::default(), stats: BTreeMap::new(), unmapped: BTreeMap::new(), reset: false, bad: None, gpio_low: 0, trace: false, st: crate::switch::SwitchState::new(), nic: Default::default() }
     }
     #[inline(always)]
     pub fn fetch(&mut self, a: u32) -> u32 {
@@ -53,7 +53,7 @@ impl Bus {
             0x1800_1200..=0x1800_120C => return self.flash.reg_read(w & 0xF, n),
             0x1B00_0000..=0x1B00_FFFF => crate::switch::read(self, w & 0xFFFF),
             0x1800_0000..=0x1800_FFFF => self.soc_read(w & 0xFFFF),
-            _ => { let s = self.unmapped.entry(w).or_default(); s.r += 1; s.pc = self.pc; 0 }
+            _ => { self.bad = Some((p, false)); let s = self.unmapped.entry(w).or_default(); s.r += 1; s.pc = self.pc; 0 }
         };
         let s = self.stats.entry(w).or_default(); s.r += 1; s.pc = self.pc; s.last = v;
         if self.trace { eprintln!("R {:08x} {w:08x} -> {v:08x}", self.pc) }
@@ -72,7 +72,7 @@ impl Bus {
         match w {
             0x1B00_0000..=0x1B00_FFFF => { let r = w & 0xFFFF; let old = self.sw[r as usize / 4]; crate::switch::write(self, r, old & !mask | v << sh & mask) }
             0x1800_0000..=0x1800_FFFF => { let r = w & 0xFFFF; let old = if n == 4 { 0 } else { self.soc_read(r) }; self.soc_write(r, old & !mask | v << sh & mask) }
-            _ => { let s = self.unmapped.entry(w).or_default(); s.w += 1; s.pc = self.pc; s.last = v }
+            _ => { self.bad = Some((p, true)); let s = self.unmapped.entry(w).or_default(); s.w += 1; s.pc = self.pc; s.last = v }
         }
     }
     fn uart_read(&mut self, w: u32) -> u32 { match w & 0x1C {

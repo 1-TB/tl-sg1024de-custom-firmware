@@ -289,6 +289,27 @@ static int page_copy(u32 from, u32 to) {                          /* 256 bytes t
     for (int i = 0; i < 64; i++) if (((volatile u32 *)to)[i] != b[i]) return 0;
     return 1;
 }
+/* The stock request parser compares the Content-Type of a POST with "multipart" even if there is none, and crashes before any login check.
+   build3.py sends that one call here. Not equal = an ordinary form. */
+int compare_type(const char *type, const char *with, int n) { return type ? FN(0xBFC33C70, int, const char *, const char *, int)(type, with, n) : 1; }
+/* The same comparison where the parser is about to copy the multipart boundary: without a usable one it would copy from a null pointer. */
+int compare_upload(const char *type, const char *with, int n) {
+    if (compare_type(type, with, n)) return 1;
+    for (int i = 0; i < 200 && type[i] && type[i] != '\r' && type[i] != '\n'; i++) {
+        const char *b = "boundary="; int k = 0; while (b[k] && type[i + k] == b[k]) k++;
+        if (!b[k]) { int l = 0; while (type[i + k + l] && type[i + k + l] != '\r' && type[i + k + l] != '\n' && l < 64) l++; return l < 1 || l > 60; }
+    }
+    return 1;
+}
+/* The stock login reads these fields without checking that they exist. */
+static int login_complete(u8 *conn) {
+    static const char *const need[] = { "username=", "password=", "logon=" }; const u8 *b = *(const u8 **)(conn + 0x98); int len = *(int *)(conn + 0xE4);
+    if (*(int *)(conn + 4) != 2 || !b || len < 1 || len > 2000) return 0;
+    for (int f = 0; f < 3; f++) { int found = 0;
+        for (int i = 0; i < len && !found; i++) if (!i || b[i - 1] == '&') { int k = 0; while (need[f][k] && i + k < len && b[i + k] == (u8)need[f][k]) k++; found = !need[f][k]; }
+        if (!found) return 0; }
+    return 1;
+}
 /* Called every second by the stock main loop, in place of the call at 0xBFC37B54. A new version that nobody confirms goes away by itself. */
 int trial_tick(void) {
 #ifdef TEST_CRASH
@@ -401,5 +422,6 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         if (err) { str(&o, "{\"error\":"); quoted(&o, err, 120); num(&o, ",\"undoIn\":", pending()); } else num(&o, "{\"ok\":1,\"undoIn\":", pending());
         ch(&o, '}'); int done = end(&o); STEP = 3; return done;
     }
+    if (is(url, "/logon.cgi") && !login_complete(conn)) { start(&o, conn, 200); str(&o, "{\"error\":\"incomplete login\"}"); return end(&o); }
     return stock_gate(conn);
 }

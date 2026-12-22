@@ -81,7 +81,7 @@ function hmac(k,m){const p=c=>Uint8Array.from({length:64},(_,i)=>(k[i]||0)^c),j=
 const onSwitch=location.protocol.startsWith("http")&&location.pathname==="/ui"; let base="",key=null,nonce=null,count=0,queue=Promise.resolve();
 const client=hex(crypto.getRandomValues(new Uint8Array(8)));
 class BadKey extends Error{}
-async function raw(u,method="GET"){const a=new AbortController(),t=setTimeout(()=>a.abort(),15000);try{return await(await fetch(base+u,{method,signal:a.signal,cache:"no-store"})).json()}finally{clearTimeout(t)}}
+async function raw(u,method="GET"){const a=new AbortController(),t=setTimeout(()=>a.abort(),15000);try{return await(await fetch(base+u,{method,headers:method==="POST"?{"Content-Type":"application/x-www-form-urlencoded"}:{},signal:a.signal,cache:"no-store"})).json()}finally{clearTimeout(t)}}
 // One request at a time: the switch only accepts signatures with a rising counter.
 function api(path,method="GET"){const run=async()=>{nonce??=(await raw("/api/v1/hello")).nonce;
   for(let i=0;i<2;i++){const u=`/api/v1/${path}${path.includes("?")?"&":"?"}c=${client}&n=${(++count).toString(16).padStart(8,"0")}`,r=await raw(u+"&s="+hex(hmac(key,enc(`${method} ${u}\n${nonce}`))),method);

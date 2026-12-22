@@ -45,7 +45,7 @@ not recovered: keep new code out of the startup path.
 It copies the header first, so **losing power during that copy also leaves a dead switch** (about a minute after
 every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing power during the upload is harmless.
 
-## Build 3: API and web manager (on the real switch since 2026-12-22; API updates work there too; turning on VLANs from the web manager restarted build 3, cause still open)
+## Build 3: API and web manager (on the real switch since 2026-12-22; API updates work there too; build 5 runs since then, web manager changes work; builds 3 and 4 restart on every change)
 
 `tools/build3.py` adds a signed JSON API with automatic undo ([docs/API.md](docs/API.md)) and a new web manager at `/ui`
 (`web/index.html`, which also works opened from disk) to build 2. The stock pages stay. It creates `api.key` on first use.
@@ -73,3 +73,13 @@ Not modelled: traffic between ports, MAC learning, port counters, real flash tim
 forwarded). One link (port 1) is up. The device signature check is answered by the emulator, because it depends on
 the real flash chip's unique ID. Unknown chip registers just read back what was written, so a test that passes here
 still needs a check on the real switch.
+
+## Crashes in TP-Link's web server
+
+Found while fixing build 4, reproduced in the emulator with the stock firmware (the first one) and fixed in build 5. None needs a login; the stock firmware freezes until it is unplugged.
+
+- A POST without `Content-Type`. Browsers leave it out when the body is empty.
+- A `multipart` upload without a boundary.
+- A login request without a user name, password or `logon` field.
+
+Still open: the list of request parameters seems to have no size limit in the code. 300 parameters did no visible harm in the emulator. `tools/test_requests.py` sends all of these.
