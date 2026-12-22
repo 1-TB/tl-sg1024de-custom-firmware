@@ -78,6 +78,9 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
   <section><div class="bar"><h2>Port mirroring</h2><span class="dim">Copies traffic to one port, for example to a computer running Wireshark.</span></div><form class="edit" id="mform"><label class="f">Copy to<select id="mto"><option value="0">Off</select></label>
     <label class="f">Traffic coming in on ports<input id="min" size="18" placeholder="1-4, 7"></label><label class="f">Traffic going out on ports<input id="mout" size="18" placeholder="1-4, 7"></label><button class="go">Apply</button><span class="err" role="alert" id="merr"></span></form></section>
   <section><div class="bar"><h2>Link groups</h2><span class="dim">Joins 2 to 4 ports into one faster link. Set up both ends as a static group before you connect the extra cables, or you create a loop.</span></div><form class="edit" id="gform"><button class="go">Apply</button><span class="err" role="alert" id="gerr"></span></form></section>
+  <section><div class="bar"><h2>Switch address</h2></div><form class="edit" id="aform"><label class="f">Address<select id="adhcp"><option value="1">Automatic (DHCP)<option value="0">Fixed</select></label>
+    <label class="f">IP address<input id="aip" size="15"></label><label class="f">Subnet mask<input id="amask" size="15"></label><label class="f">Gateway<input id="agw" size="15"></label><button class="go">Apply</button><span class="err" role="alert" id="aerr"></span></form></section>
+  <section><div class="bar"><h2>Backup and restart</h2></div><div class="bar" style="border:0"><button id="bsave">Save settings to a file</button><button id="bload">Restore from a file</button><input type="file" id="bfile" accept=".json" hidden><button id="breset">Factory reset</button><button id="brestart">Restart</button><span class="err" role="alert" id="berr"></span></div></section>
 </main></div>
 <script>
 "use strict";
@@ -91,7 +94,7 @@ function sha(m){const l=m.length,b=new Uint8Array((l+72>>6)<<6),v=new DataView(b
   const q=new DataView(new ArrayBuffer(32));h.forEach((x,i)=>q.setInt32(i*4,x));return new Uint8Array(q.buffer)}
 function hmac(k,m){const p=c=>Uint8Array.from({length:64},(_,i)=>(k[i]||0)^c),j=(a,b)=>{const r=new Uint8Array(a.length+b.length);r.set(a);r.set(b,a.length);return r};return sha(j(p(0x5c),sha(j(p(0x36),m))))}
 
-const onSwitch=location.protocol.startsWith("http")&&location.pathname==="/ui"; let base="",key=null,nonce=null,count=0,queue=Promise.resolve();
+const onSwitch=location.protocol.startsWith("http")&&/^\/(ui)?$/.test(location.pathname); let base="",key=null,nonce=null,count=0,queue=Promise.resolve();
 const client=hex(crypto.getRandomValues(new Uint8Array(8)));
 class BadKey extends Error{}
 async function raw(u,method="GET"){const a=new AbortController(),t=setTimeout(()=>a.abort(),15000);try{return await(await fetch(base+u,{method,headers:method==="POST"?{"Content-Type":"application/x-www-form-urlencoded"}:{},signal:a.signal,cache:"no-store"})).json()}finally{clearTimeout(t)}}
@@ -102,7 +105,7 @@ function api(path,method="GET"){const run=async()=>{nonce??=(await raw("/api/v1/
   throw new BadKey("The switch rejected this API key.")};
   return queue=queue.then(run,run)}
 
-let ports=[],macs=null,vlans=null,last=null,sel=0,timer,undoAt=0,undone=0,edit=null,busy=false,feat=null;
+let ports=[],macs=null,vlans=null,last=null,sel=0,timer,undoAt=0,undone=0,edit=null,busy=false,feat=null,sys=null,moved="";
 const size=n=>{const u=["B","KB","MB","GB","TB","PB"];let i=0;while(n>=1000&&i<5){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
 const rate=n=>{n*=8;const u=["bps","Kbps","Mbps","Gbps"];let i=0;while(n>=1000&&i<3){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
 function row(cells,cls){const r=document.createElement("tr");if(cls)r.className=cls;for(const[t,c]of cells){const d=document.createElement("td");d.textContent=t;if(c)d.className=c;r.append(d)}return r}
@@ -131,8 +134,8 @@ async function poll(){clearTimeout(timer);if(busy)return;
 // Changes. The switch applies them at once but restarts with its saved settings unless "save" follows in time.
 const UNDO=90;
 function setUndo(s){undoAt=s?Date.now()+s*1000:0;tick()}
-function tick(){const s=Math.max(0,Math.ceil((undoAt-Date.now())/1000));$("pending").hidden=!undoAt;if(undoAt)$("pendtext").textContent=s?`Changes are active but not saved. The switch restarts and undoes them in ${s} s unless you keep them.`:"The switch is restarting with its saved settings. This takes about a minute."}
-setInterval(()=>{if(undoAt)tick()},500);
+function tick(){const s=Math.max(0,Math.ceil((undoAt-Date.now())/1000));$("pending").hidden=!undoAt;if(undoAt)$("pendtext").textContent=s&&moved?moved+` Otherwise the old address comes back in ${s} s.`:s?`Changes are active but not saved. The switch restarts and undoes them in ${s} s unless you keep them.`:"The switch is restarting with its saved settings. This takes about a minute."}
+setInterval(()=>{if(undoAt)tick();if(moved&&Date.now()>undoAt+40000){moved="";busy=$("save").hidden=$("undo").hidden=false;undoAt=0;tick();connect(hex(key),base,!!localStorage.getItem("switch-key")).catch(()=>poll())}},500);
 function work(t){$("work").hidden=!t;$("work").textContent=t}
 async function change(calls,errbox){if(busy)return false;busy=true;clearTimeout(timer);work("Working…");errbox.textContent="";let ok=true;document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=true);
   try{for(const c of calls){const r=await api(c+(c.includes("?")?"&":"?")+"undo="+UNDO,"POST");setUndo(r.undoIn)}}
@@ -157,6 +160,34 @@ form("sform","serr",()=>{const q=[],n=$("sname").value.trim(),c=(id,k,now)=>{if(
 form("mform","merr",()=>{const to=+$("mto").value,i=portMask($("min").value),o=portMask($("mout").value);if(!to)return feat.mirrorTo?["mirror?to=0"]:[];if(!(i|o))throw Error("Choose at least one port to copy from.");
   return to===feat.mirrorTo&&i===feat.mirrorIn&&o===feat.mirrorOut?[]:[`mirror?to=${to}&in=${mask(i)}&out=${mask(o)}`]});
 form("gform","gerr",()=>{const now=feat.groups,want=now.map((_,i)=>portMask($("g"+i).value)),d=want.map((m,i)=>i).filter(i=>want[i]!==now[i]);return[...d.filter(i=>now[i]).map(i=>`group?id=${i+1}&ports=0`),...d.filter(i=>want[i]).map(i=>`group?id=${i+1}&ports=${mask(want[i])}`)]});
+$("adhcp").onchange=()=>{for(const i of["aip","amask","agw"])$(i).disabled=$("adhcp").value==="1"};
+// The page cannot follow the switch to a new address, so the user has to confirm the change there.
+$("aform").onsubmit=async e=>{e.preventDefault();if(busy)return;const d=$("adhcp").value,ip=$("aip").value.trim(),err=t=>$("aerr").textContent=t;err("");
+  if(+d===sys.dhcp&&(d==="1"||ip===sys.ip&&$("amask").value.trim()===sys.mask&&$("agw").value.trim()===sys.gateway))return err("Nothing changed.");
+  const call=d==="1"?"ip?dhcp=1":`ip?dhcp=0&address=${encodeURIComponent(ip)}&mask=${encodeURIComponent($("amask").value.trim())}&gateway=${encodeURIComponent($("agw").value.trim())}`;
+  if(d==="0"&&ip===sys.ip){await change([call],$("aerr"));return}
+  if(undoAt)return err("Keep or undo the other changes first.");
+  if(!confirm(`${d==="1"?"The switch asks your router for an address.":"The switch moves to "+ip+"."} To keep it, open the switch manager at the new address within 5 minutes, connect and choose Keep changes. Otherwise the switch restarts with the old address.`))return;
+  busy=true;clearTimeout(timer);work("Working…");try{const r=await api(call+"&undo=300","POST");
+    moved=d==="1"?"The switch is getting an address from your router, look it up there. Open the switch manager at that address and choose Keep changes.":`The switch is now at ${ip}. Open http://${ip}/ and choose Keep changes.`;$("save").hidden=$("undo").hidden=true;setUndo(r.undoIn)}catch(x){err(x.message[0].toUpperCase()+x.message.slice(1)+".");busy=false;poll()}work("")};
+const snapshot=()=>{const p=k=>({port:k.port,enabled:k.enabled,speedSetting:k.speedSetting,flowControl:k.flowControl,pvid:k.pvid}),{undoIn,...f}=feat;return{type:"tl-sg1024de-settings",version:1,name:sys.name,ports:ports.map(p),vlans,features:f}};
+$("bsave").onclick=()=>{const b=snapshot(),a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(b,null,1)],{type:"application/json"}));a.download=`${sys.name||"switch"}-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)};
+// Restoring replays the file through the normal changes, so the switch checks every value and the undo timer applies.
+function restorePlan(b){if(b?.type!=="tl-sg1024de-settings"||b.version!==1||b.ports?.length!==24||b.features?.ports?.length!==24||b.features.groups?.length!==8||!Array.isArray(b.vlans?.vlans))throw Error("This is not a settings file of this switch.");if(JSON.stringify(b)===JSON.stringify(snapshot()))return[];
+  const q=[],f=b.features,n=x=>{if(!Number.isInteger(x)||x<0)throw Error("The settings file is damaged.");return x},w=x=>{if(!/^[\w.-]{0,32}$/.test(x))throw Error("The settings file is damaged.");return x},P=i=>"ports="+mask(bit(i+1));
+  if(feat.mirrorTo)q.push("mirror?to=0");feat.groups.forEach((m,i)=>{if(m)q.push(`group?id=${i+1}&ports=0`)});
+  if(b.name&&b.name!==sys.name)q.push("name?name="+w(b.name));for(const k of["led","loop"])if(f[k]!==feat[k])q.push(`${k}?on=${n(f[k])}`);if(f.igmp!==feat.igmp||f.igmpSuppress!==feat.igmpSuppress)q.push(`igmp?on=${n(f.igmp)}&suppress=${n(f.igmpSuppress)}`);if(f.qosMode!==feat.qosMode)q.push("qos?mode="+n(f.qosMode));
+  b.ports.forEach((p,i)=>{const o=ports[i];if(p.enabled!==o.enabled||p.speedSetting!==o.speedSetting||p.flowControl!==o.flowControl)q.push(`port?port=${i+1}&enabled=${n(p.enabled)}&speed=${w(p.speedSetting)}&flowControl=${n(p.flowControl)}`)});
+  f.ports.forEach((p,i)=>{const o=feat.ports[i];if(p.priority!==o.priority)q.push(`priority?${P(i)}&level=${n(p.priority)}`);if(["limitIn","limitOut","stormTypes","stormRate"].some(k=>p[k]!==o[k])){if(o.stormRate)q.push(`storm?${P(i)}&types=0&rate=0`);q.push(`limit?${P(i)}&in=${n(p.limitIn)}&out=${n(p.limitOut)}`);if(p.stormRate)q.push(`storm?${P(i)}&types=${n(p.stormTypes)}&rate=${n(p.stormRate)}`)}});
+  if(JSON.stringify(b.vlans)!==JSON.stringify(vlans)||b.ports.some((p,i)=>p.pvid!==ports[i].pvid)){if(vlans.enabled)q.push("vlan/mode?on=0");if(b.vlans.enabled){q.push("vlan/mode?on=1");const v=b.vlans.vlans,c=x=>setVlan({id:n(x.id),name:String(x.name),members:n(x.members),tagged:n(x.tagged)});
+    v.filter(x=>x.id!==1).forEach(x=>q.push(c(x)));b.ports.forEach((p,i)=>{if(p.pvid!==1)q.push(`pvid?port=${i+1}&id=${n(p.pvid)}`)});v.filter(x=>x.id===1).forEach(x=>q.push(c(x)))}}
+  f.groups.forEach((m,i)=>{if(m)q.push(`group?id=${i+1}&ports=${mask(n(m))}`)});if(f.mirrorTo)q.push(`mirror?to=${n(f.mirrorTo)}&in=${mask(n(f.mirrorIn))}&out=${mask(n(f.mirrorOut))}`);return q}
+$("bload").onclick=()=>$("bfile").click();$("bfile").onchange=async()=>{const t=await $("bfile").files[0]?.text();$("bfile").value="";if(!t)return;let q;try{let b;try{b=JSON.parse(t)}catch{}q=restorePlan(b)}catch(x){$("berr").textContent=x.message;return}
+  if(!q.length){$("berr").textContent="The switch already has these settings.";return}if(confirm(`Restore the settings from this file? It makes ${q.length} changes, and devices may lose their network for a moment. The switch address stays as it is.`))await change(q,$("berr"))};
+$("brestart").onclick=()=>$("undo").onclick();
+$("breset").onclick=async()=>{if(busy||prompt("This erases all settings, including VLANs, and restarts the switch. It then asks your router for an address. The API key stays the same. Type RESET to continue.")!=="RESET")return;
+  busy=true;clearTimeout(timer);work("Working…");try{await api("reset?erase=1","POST");login("The switch is restarting with factory settings. Its address may change.")}catch(x){$("berr").textContent=x.message}busy=false;work("")};
 $("cable").onclick=async()=>{const p=ports.find(x=>x.port===sel);if(busy||p.link&&!confirm(`Port ${sel} is in use. The test interrupts its connection for a few seconds. Test anyway?`))return;busy=true;clearTimeout(timer);work("Testing the cable…");$("perr").textContent=$("cout").textContent="";
   try{const r=await api("cable?port="+sel,"POST"),say={ok:"OK",open:"open",short:"short circuit",crossed:"touches another pair",openShort:"open and short"};$("cout").textContent="Cable: "+r.pairs.map((x,i)=>`pair ${i+1} ${say[x.state]}${x.cm?` (about ${Math.round(x.cm/100)} m)`:""}`).join(", ")}
   catch(e){$("perr").textContent=e instanceof TypeError||e.name==="AbortError"?"The switch did not answer.":e.message[0].toUpperCase()+e.message.slice(1)+"."}busy=false;work("");poll()};
@@ -190,7 +221,7 @@ async function scan(){$("scan").disabled=true;$("scan").textContent="Reading…"
   catch(e){if(e instanceof BadKey)login(e.message);else $("status").textContent="Could not read the device table. Try again."}
   $("scan").disabled=false;$("scan").textContent="Refresh devices"}
 function login(msg=""){clearTimeout(timer);key=nonce=null;$("app").hidden=true;$("login").hidden=false;$("hostbox").hidden=onSwitch;$("loginerr").textContent=msg;$("key").focus()}
-async function readSys(){const s=await api("system");$("name").textContent=$("sname").value=s.name||"Switch";document.title=(s.name||"Switch")+" manager";$("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, firmware ${s.firmware.replace(/^.*Build (\d+).*$/,"$1")} build ${s.build}`}
+async function readSys(){const s=sys=await api("system");$("adhcp").value=s.dhcp;$("aip").value=s.ip;$("amask").value=s.mask;$("agw").value=s.gateway;$("adhcp").onchange();$("name").textContent=$("sname").value=s.name||"Switch";document.title=(s.name||"Switch")+" manager";$("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, firmware ${s.firmware.replace(/^.*Build (\d+).*$/,"$1")} build ${s.build}`}
 async function connect(k,host,keep){
   key=unhex(k);base=onSwitch?"":host.replace(/\/+$/,"");if(base&&!/^https?:/.test(base))base="http://"+base;nonce=last=macs=null;
   await readSys();vlans=await api("vlans");await readFeat();const store=keep?localStorage:sessionStorage;try{store.setItem("switch-key",k);store.setItem("switch-host",base)}catch{}

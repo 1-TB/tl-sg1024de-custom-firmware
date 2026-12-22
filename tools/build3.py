@@ -4,6 +4,7 @@ import collections, gzip, hashlib, os, pathlib, secrets, struct, subprocess, sys
 from capstone import Cs, CS_ARCH_MIPS, CS_MODE_MIPS32, CS_MODE_BIG_ENDIAN
 import build2
 ROOT, BASE = build2.ROOT, build2.BASE
+UI, UI_MAX = 0xBFCA9500, 0x3880                  # the web manager takes the place of TP-Link's menu scripts and styles
 CODE, END = 0xBFCDA100, 0xBFC08000 + 0xF7000
 GATE_LUI, GATE_LOW = 0xBFC37E30, 0xBFC37E38      # lui/addiu a2: the request handler given to the web server
 
@@ -54,13 +55,11 @@ def vectors(old, crash):                         # exception vectors: startup co
 def build(stock, number=3, extra=''):
     d = bytearray(build2.build(stock)); two = bytes(d)
     page = (ROOT / 'web/index.html').read_text(); ui = gzip.compress(''.join(l.strip() + '\n' for l in page.splitlines() if l.strip() and not l.startswith('// ')).encode(), 9, mtime=0)
-    UI = CODE                                    # the web manager follows the API directly; the first pass only measures the API
-    for _ in range(2):
-        (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')
-        blob, text, sym = compile_c('api', CODE); UI = UI if _ else CODE + len(blob) + 255 & ~255
-    print(f'API {len(blob)} and web manager {len(ui)} bytes, {VECTORS - UI - len(ui)} left')
+    (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')
+    blob, text, sym = compile_c('api', CODE)
     ldr, ltext, _ = compile_c('loader', 0xBF010000); ldr += bytes(-len(ldr) % 4)
-    assert CODE + len(blob) <= UI and UI + len(ui) <= VECTORS, (len(blob), len(ui))
+    print(f'API {len(blob)} of {VECTORS - CODE} bytes, web manager {len(ui)} of {UI_MAX}')
+    assert CODE + len(blob) <= VECTORS and len(ui) <= UI_MAX and set(d[UI - BASE:UI - BASE + UI_MAX]) <= {0, 9, 10, 13, *range(32, 127)}
     md = Cs(CS_ARCH_MIPS, CS_MODE_MIPS32 | CS_MODE_BIG_ENDIAN); md.skipdata = True
     known = {i.mnemonic for i in md.disasm(stock[0x2D10:0x4C000], BASE + 0x2D10)}; ours = list(md.disasm(blob[:text], CODE)) + list(md.disasm(ldr[:ltext], 0xBF010000)); assert len(ours) == (text + ltext) // 4
     ours = [i for i in ours if i.bytes != b'\x04\x17\x00\x01']       # trap words the linker puts between functions, never reached
@@ -70,7 +69,10 @@ def build(stock, number=3, extra=''):
     allowed = [range(0, 4)]
     def put(a, data, old=None):
         o = a - BASE; assert d[o:o + len(data)] == (old or b'\xff' * len(data)), hex(a); d[o:o + len(data)] = data; allowed.append(range(o, o + len(data)))
-    put(CODE, blob); put(UI, ui)
+    put(CODE, blob); put(UI, ui, bytes(d[UI - BASE:UI - BASE + len(ui)]))
+    put(0xBFC458D4, words(0x2402FFFF), words(0x0C000000 | (0xBFC38260 & 0x0FFFFFFF) >> 2))      # Easy Smart protocol (UDP 29808): its start gets -1 instead of a socket
+    if 'STOCK_PAGES' not in extra:               # the server's own parameter list has 80 entries and no limit; nothing here reads it, so both parsers stay at entry 0
+        for a in (0xBFC0EA34, 0xBFC0EE80): put(a, words(0x24420000), words(0x24420001))
     put(GATE_LUI, struct.pack('>I', 0x3C060000 | (CODE + 0x8000) >> 16), bytes.fromhex('3c06bfc4')); put(GATE_LOW, struct.pack('>I', 0x24C60000 | CODE & 0xFFFF), bytes.fromhex('24c6c688'))
     put(SAVE, struct.pack('>II', 0x08000000 | (sym['save_hook'] & 0x0FFFFFFF) >> 2, 0), bytes.fromhex('27bdffd8afbf0024'))     # j save_hook; nop
     put(0xBFC37B54, words(0x0C000000 | (sym['trial_tick'] & 0x0FFFFFFF) >> 2), words(0x0C000000 | (0xBFC3E580 & 0x0FFFFFFF) >> 2))
@@ -90,9 +92,9 @@ def build(stock, number=3, extra=''):
     assert set(d[UI_END - BASE:DATA - BASE]) == {0xFF}, 'the update area must be blank'
     struct.pack_into('>I', d, 0, zlib.crc32(d[build2.CRC_START:build2.CRC_END]))
     assert all(any(i in r for r in allowed) for i in range(len(d)) if d[i] != two[i]) and len(d) == len(two)
-    print(f'api: code {text} + data {len(blob) - text} bytes; web manager {len(ui)} bytes compressed, {VECTORS - UI - len(ui)} free; loader {len(new)} of {0x1000 - at} bytes'); return bytes(d)
+    print(f'api: code {text} + data {len(blob) - text} bytes; loader {len(new)} of {0x1000 - at} bytes'); return bytes(d)
 
 if __name__ == '__main__':
-    num = int(sys.argv[1]) if len(sys.argv) > 1 else 3; test = {'crash': '#define TEST_CRASH\n', 'short': '#define TRIAL_SECONDS 12\n', '': ''}; kind = (sys.argv + ['', ''])[2] if len(sys.argv) > 2 else ''     # test images for the emulator
+    num = int(sys.argv[1]) if len(sys.argv) > 1 else 3; test = {'crash': '#define TEST_CRASH\n', 'short': '#define TRIAL_SECONDS 12\n', 'stock': '#define STOCK_PAGES\n', '': ''}; kind = (sys.argv + ['', ''])[2] if len(sys.argv) > 2 else ''     # test images for the emulator
     out = build((ROOT / 'stock/stock.bin').read_bytes(), num, test[kind]); f = ROOT / f'build/build{num}{kind and "-" + kind}.bin'; f.touch(mode=0o600); f.chmod(0o600); f.write_bytes(out)
     print(f.relative_to(ROOT), len(out), hashlib.sha256(out).hexdigest())

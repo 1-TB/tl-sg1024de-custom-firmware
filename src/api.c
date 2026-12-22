@@ -9,7 +9,7 @@ void *memset(void *p, int v, u32 n) { volatile u8 *b = p; while (n--) *b++ = v; 
 #define API_KEY ((const u8 *)0xBFCFEE00)                           /* in a block of its own that updates never contain */
 
 #define FN(addr, ret, ...) ((ret (*)(__VA_ARGS__))(addr))
-#define stock_gate   FN(0xBFC3C688, int, u8 *)
+#define stock_gate   FN(0xBFC3C688, int, u8 *)                    /* TP-Link's pages, only in test images (STOCK_PAGES) */
 #define http_begin   FN(0xBFC3AD58, void, void *)
 #define http_status  FN(0xBF01C1E0, void, void *, int)
 #define http_header  FN(0xBF01C104, void, void *, const char *)
@@ -20,6 +20,7 @@ void *memset(void *p, int v, u32 n) { volatile u8 *b = p; while (n--) *b++ = v; 
 #define get_name     FN(0xBFC4E4CC, int, char *)                  /* 33 bytes */
 #define get_mac      FN(0xBFC4E4D4, int, u8 *)
 #define get_ip       FN(0xBFC4E1AC, int, u8 *, u8 *, u8 *)        /* address, mask, gateway */
+#define dhcp_get     FN(0xBFC4DE30, int, u32 *)
 #define get_firmware FN(0xBFC4E220, int, char *)                  /* copies 64 bytes */
 #define port_enabled FN(0xBFC56AF8, int, int, u32 *)
 #define port_config  FN(0xBFC56844, int, int, u8 *)
@@ -148,7 +149,7 @@ static void system_info(out *o) {
     for (int i = 0; i < 68; i++) t[i] = 0;
     get_name(t); str(o, "{\"name\":"); quoted(o, t, 32);
     get_mac(e); str(o, ",\"mac\":\""); mac(o, e[0] << 8 | e[1], (u32)e[2] << 24 | e[3] << 16 | e[4] << 8 | e[5]);
-    get_ip(a, m, g); str(o, "\",\"ip\":"); ip(o, a); str(o, ",\"mask\":"); ip(o, m); str(o, ",\"gateway\":"); ip(o, g);
+    get_ip(a, m, g); str(o, "\",\"ip\":"); ip(o, a); str(o, ",\"mask\":"); ip(o, m); str(o, ",\"gateway\":"); ip(o, g); u32 d = 0; dhcp_get(&d); num(o, ",\"dhcp\":", !!d);
     for (int i = 0; i < 68; i++) t[i] = 0;
     get_firmware(t); str(o, ",\"firmware\":"); quoted(o, t, 64); num(o, ",\"build\":", API_BUILD); num(o, ",\"ports\":", PORTS); ch(o, '}');
 }
@@ -266,6 +267,28 @@ static const char *change_name(const u8 *u, int len) {
     const u8 *p = param(u, len, "name"); char t[36] = {0}; int n = 0; if (!p) return "name is missing";
     for (; *p != '&'; p++) { u32 c = *p, l = c | 32; if (n > 31 || !((l >= 'a' && l <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return "name: up to 32 letters, digits, - _ or ."; t[n++] = c; }
     return !n ? "name is missing" : set_name(t) ? REFUSED : 0;
+}
+/* The address. The main loop applies it about 2 s later, so the answer still gets out. */
+#define dhcp_set     FN(0xBFC4E3B0, int, int)
+#define address_set  FN(0xBFC4E2F4, int, u32, u32, u32)
+#define NEW_ADDRESS  ((volatile u32 *)0xBF011118)                 /* address, mask, gateway */
+#define NEW_WAITING  (*(volatile u8 *)0xBF011112)
+#define NEW_DELAY    (*(volatile u32 *)0xBF011114)
+static int address(const u8 *u, int len, const char *name, u32 *v) {
+    const u8 *p = param(u, len, name); if (!p) return 0;
+    for (int i = 0; i < 4; i++) { u32 x = 0; int n = 0; for (; *p - '0' < 10u && n < 3; p++, n++) x = x * 10 + *p - '0'; if (!n || x > 255 || *p++ != (i < 3 ? '.' : '&')) return 0; *v = *v << 8 | x; }
+    return 1;
+}
+static const char *change_ip(const u8 *u, int len) {
+    int dhcp = number(u, len, "dhcp", 0, 1, 10); u32 a = 0, m = 0, g = 0, host;
+    if (dhcp < 0) return "dhcp must be 0 or 1";
+    if (dhcp) { u32 now = 0; dhcp_get(&now); NEW_DELAY = 2; NEW_WAITING = now ? 0 : 2; return 0; }          /* 2: trial_tick does it */
+    if (!address(u, len, "address", &a) || !address(u, len, "mask", &m) || !address(u, len, "gateway", &g)) return "address, mask and gateway must look like 192.168.0.1";
+    host = ~m; if ((host & (host + 1)) || host < 3 || host >> 24) return "the mask is not valid";
+    if (!(a & host) || (a & host) == host || a >> 24 == 0 || a >> 24 == 127 || a >> 24 > 223) return "the address is not valid";
+    if (g && (((g ^ a) & m) || g == a || !(g & host) || (g & host) == host)) return "the gateway must be another address in the same network, or 0.0.0.0";
+    NEW_ADDRESS[0] = a; NEW_ADDRESS[1] = m; NEW_ADDRESS[2] = g; NEW_DELAY = 2; NEW_WAITING = 1;
+    return dhcp_set(0) ? REFUSED : 0;
 }
 static const char *change_led(const u8 *u, int len) { int on = number(u, len, "on", 0, 1, 10); return on < 0 ? "on must be 0 or 1" : led_set(on) ? REFUSED : 0; }
 static const char *change_loop(const u8 *u, int len) {
@@ -425,6 +448,7 @@ int compare_upload(const char *type, const char *with, int n) {
     }
     return 1;
 }
+#ifdef STOCK_PAGES
 /* The stock login reads these fields without checking that they exist. */
 static int login_complete(u8 *conn) {
     static const char *const need[] = { "username=", "password=", "logon=" }; const u8 *b = *(const u8 **)(conn + 0x98); int len = *(int *)(conn + 0xE4);
@@ -434,12 +458,14 @@ static int login_complete(u8 *conn) {
         if (!found) return 0; }
     return 1;
 }
+#endif
 /* Called every second by the stock main loop, in place of the call at 0xBFC37B54. A new version that nobody confirms goes away by itself. */
 int trial_tick(void) {
 #ifdef TEST_CRASH
     if (ON_TRIAL(ST) && TICKS == 3) __asm__ volatile("break");      /* only in test images */
 #endif
     if (ON_TRIAL(ST) && ++TICKS >= TRIAL_SECONDS) restart_now(0);
+    if (NEW_WAITING == 2 && !NEW_DELAY--) { NEW_WAITING = 0; address_set(0, 0, 0); dhcp_set(1); }
     return FN(0xBFC3E580, int, void)();
 }
 static void update_info(out *o) {
@@ -495,15 +521,20 @@ static const char *update_rollback(void) {                        /* the bootloa
 static void crash_info(out *o) {                                  /* the last crash since power-on, raw words (a rollback overwrites them); tools/crash.py explains them */
     str(o, "{\"step\":"); dec(o, 0, STEP); str(o, ",\"crash\":\""); if (CRASH[0] == 0x43525348) for (int i = 0; i < 23 + (int)(CRASH[22] <= 48 ? CRASH[22] : 0); i++) hex(o, CRASH[i], 8); str(o, "\"}");
 }
+#ifdef STOCK_PAGES
+#define HOME 0
+#else
+#define HOME 1
+#endif
 SHARED int is(const u8 *p, const char *name) { while (*name) if (*p++ != (u8)*name++) return 0; return *p == '?' || *p == ' '; }
 
 static const struct { char name[12]; const char *(*run)(const u8 *, int); } CHANGES[] = {
     {"port", change_port}, {"pvid", change_pvid}, {"vlan", change_vlan}, {"vlan/delete", delete_vlan}, {"vlan/mode", change_mode}, {"name", change_name}, {"led", change_led}, {"loop", change_loop},
-    {"igmp", change_igmp}, {"mirror", change_mirror}, {"group", change_group}, {"qos", change_qos}, {"priority", change_priority}, {"limit", change_limit}, {"storm", change_storm} };
+    {"igmp", change_igmp}, {"mirror", change_mirror}, {"group", change_group}, {"qos", change_qos}, {"priority", change_priority}, {"limit", change_limit}, {"storm", change_storm}, {"ip", change_ip} };
 __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
     const u8 *url = *(const u8 **)(conn + 0x8C), *p = url + 8; out o; int len = 0;
     int method = *(int *)(conn + 4);                               /* 1 GET, 2 POST */
-    if (method == 1 && is(url, "/ui")) {
+    if (method == 1 && (is(url, "/ui") || (HOME && is(url, "/")))) {
         http_begin(conn); http_status(conn, 200); http_header(conn, "Content-Type: text/html; charset=utf-8"); http_header(conn, "Content-Encoding: gzip");
         http_header(conn, "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
         http_send(conn, (const void *)UI_DATA, UI_SIZE); http_end(conn); return 0;
@@ -531,6 +562,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         if (undo == -2) err = "undo must be 5 to 600 seconds";
         else if (COUNTDOWN > 0 && !S->pending) err = "the switch is about to restart";
         else if (is(p, "cable")) { err = cable(&o, q, n); if (!err) return end(&o); }
+        else if (is(p, "save") && NEW_WAITING) err = "the new address is not active yet, try again in 3 seconds";
         else if (is(p, "save")) { COUNTDOWN = 0; S->pending = 0; save_config(); }
 #ifdef TEST_CRASH
         else if (is(p, "crash/now")) { STEP = 1; __asm__ volatile("break"); }
@@ -540,6 +572,8 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         else if (is(p, "update/confirm")) { if (ON_TRIAL(ST)) header_mark(NOT_KEPT); else err = "no version is on trial"; }
         else if (is(p, "update/rollback")) err = update_rollback();
         else if (is(p, "update/promote")) err = update_promote(q, n);
+        else if (is(p, "reset")) {                                 /* the stock main loop erases the settings and restarts */
+            if (number(q, n, "erase", 1, 1, 10) < 0) err = "erase=1 is missing"; else { S->pending = 0; COUNTDOWN = 0; *(volatile u16 *)0xBF011130 |= 4; } }
         else if (is(p, "restart")) { S->pending = 1; COUNTDOWN = 2; }
         else {
             const char *(*f)(const u8 *, int) = 0; for (u32 k = 0; k < sizeof CHANGES / sizeof *CHANGES; k++) if (is(p, CHANGES[k].name)) f = CHANGES[k].run;
@@ -551,6 +585,10 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         if (err) { str(&o, "{\"error\":"); quoted(&o, err, 120); num(&o, ",\"undoIn\":", pending()); } else num(&o, "{\"ok\":1,\"undoIn\":", pending());
         ch(&o, '}'); int done = end(&o); STEP = 3; return done;
     }
+#ifdef STOCK_PAGES
     if (is(url, "/logon.cgi") && !login_complete(conn)) { start(&o, conn, 200); str(&o, "{\"error\":\"incomplete login\"}"); return end(&o); }
     return stock_gate(conn);
+#else
+    start(&o, conn, 404); str(&o, "{\"error\":\"not found\"}"); return end(&o);
+#endif
 }

@@ -93,5 +93,18 @@ cable test, in the API ([docs/API.md](docs/API.md)) and the web manager. The pag
 - On the real switch only the cable test has been run: 3.5 s, port 20 without link gave all pairs open at 1.38 m. Either a loose
   cable or a fixed offset; compare with a cable of known length. The emulator has no cable hardware.
 - Changing the other new settings is tested in the emulator only.
-- Still only on the stock pages: IP address, password, settings backup, factory reset.
-- The API and the web manager share 39,680 bytes; `tools/build3.py` prints what is left, `tools/sizes.py` where it goes.
+
+## Build 7: TP-Link's interfaces are gone (on the switch since 2026-12-22)
+
+- The web manager is the start page. Every other address answers 404: TP-Link's pages, login and firmware upload.
+- The Easy Smart protocol (UDP 29808, used by TP-Link's utility and `tplink-escp`) gets no socket. Its only protection was
+  one fixed RC4 key shared by all these switches. What still listens: HTTP on port 80 and the DHCP client.
+- The password in the settings is no longer used for anything. The API key is the only access; losing `api.key` means no access.
+- New: switch address, factory reset, and in the web manager backup and restore (a JSON file, replayed through the normal
+  changes, so the switch checks every value). The switch address is not part of it.
+- The web server's list of request parameters has 80 entries and no limit (stock bug). Both parsers now stay at entry 0.
+- `tools/build3.py 7 stock` keeps TP-Link's pages, for the comparison tests and as the way back to them. There is no upload page
+  in the normal build, so any other image goes in with `tools/update.py`.
+- Tests: `tools/test_build3.sh 1` compares with the stock pages, `2` tests the image itself. `tools/test_address.py` moves the
+  address; `EMU_ALIAS` lets the emulator follow it.
+- Space: `tools/build3.py` prints what is left, `tools/sizes.py` where it goes.

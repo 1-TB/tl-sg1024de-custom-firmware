@@ -30,6 +30,8 @@ Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on p
 | `limit` | `ports`, `in`, `out` in kbps, 0 = no limit. The switch rounds to steps of 64. |
 | `storm` | `ports`, `types` (1 unknown unicast + 2 multicast + 4 broadcast), `rate` in kbps, both 0 = off |
 | `cable` | `port`: tests the cable, up to 3 s, interrupts the link. Answers per pair `state` and length in `cm`. Changes no settings and starts no timer. |
+| `ip` | `dhcp=1`, or `dhcp=0` with `address`, `mask`, `gateway` (0.0.0.0 = none). Takes effect after about 3 s; `save` is refused until then. Use a long `undo` and send `save` to the new address. |
+| `reset` | `erase=1`: factory settings and restart, at once and without undo. The API key stays. |
 | `save` | Keeps all changes: writes the settings to flash once |
 | `restart` | Restarts the switch, which drops unsaved changes |
 
@@ -56,7 +58,7 @@ The nonce changes when the switch restarts and when more than 8 clients have use
 ## Limits
 
 - Requests are authenticated; nothing is encrypted. Anyone who can capture the traffic can read the answers, and
-  someone who can alter it can fake answers, take over a request they block, or change the page served at `/ui`.
+  someone who can alter it can fake answers, take over a request they block, or change the web manager page.
 - The key is inside the firmware image. `api.key` and `build/build3.bin` are secrets, and the stock updater sends the
   image unencrypted. A new key needs a new image.
 - State lives in RAM above the stack (0xBF01FA00). In the emulator the stock firmware never touches it; not yet confirmed on the switch.
