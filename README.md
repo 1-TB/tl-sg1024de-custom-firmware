@@ -45,6 +45,14 @@ not recovered: keep new code out of the startup path.
 It copies the header first, so **losing power during that copy also leaves a dead switch** (about a minute after
 every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing power during the upload is harmless.
 
+## Build 3: API and web manager (emulator only so far)
+
+`tools/build3.py` adds a signed read-only JSON API ([docs/API.md](docs/API.md)) and a new web manager at `/ui`
+(`web/index.html`, which also works opened from disk) to build 2. The stock pages stay. It creates `api.key` on first use.
+
+    EMU_ARGS="--link 104d" tools/emu.sh build/build3.bin    # then open http://127.0.0.1:8027/ui
+    tools/test_build3.sh                                    # API, signing and browser tests
+
 ## Emulator
 
 `emu/` is a MIPS and RTL8382 emulator in Rust. It runs the real bootloader and unmodified firmware images.
@@ -54,7 +62,7 @@ every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing po
     tools/emu_e2e.sh [image]        # 8 end-to-end tests in about 20 s, never touches the real switch
 
 Extra options go in `EMU_ARGS`: `--mac SLOT,MAC,HWPORT,VLAN`, `--cut N` (power cut after N flash operations),
-`--trace` (chip registers), `--log-packets`, `--watch ADDR`. It needs the dumps in `backup/`, so it uses the real
+`--link HEXMASK` (linked ports, with rising counters), `--trace` (chip registers), `--log-packets`, `--watch ADDR`. It needs the dumps in `backup/`, so it uses the real
 password. It has its own network through `passt` and is reachable from this computer only.
 
 Modelled: CPU, RAM, flash commands, serial, timers, interrupts, port-chip access, internal tables, packet DMA, reset.

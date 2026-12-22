@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Switch manager</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#eceef0;--panel:#fff;--ink:#1b2126;--dim:#5c6770;--line:#d5dade;--case:#2a3036;--jack:#14181b;--sel:#1f6feb;--fast:#2fbf62;--slow:#e8a020;--bad:#c0392b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#14181b;--panel:#1d2226;--ink:#e4e8eb;--dim:#97a2ab;--line:#30373d;--case:#2a3036;--jack:#0c0f11;--sel:#6aa5ff;--bad:#ff7a6b}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main,header{max-width:1120px;margin:0 auto;padding:0 20px}
+header{display:flex;flex-wrap:wrap;gap:4px 20px;align-items:baseline;padding-top:24px;padding-bottom:14px}
+h1{font-size:21px;margin:0}h2{font-size:16px;margin:0}
+.dim{color:var(--dim)}.grow{flex:1}
+button,input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 12px}
+button{cursor:pointer}button:hover:not(:disabled){border-color:var(--dim)}button:disabled{opacity:.55;cursor:default}
+.go{background:var(--sel);border-color:var(--sel);color:#fff}@media(prefers-color-scheme:dark){.go{color:#0c0f11}}
+:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:18px;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+.wide{overflow-x:auto}
+#face{background:var(--case);padding:16px;overflow-x:auto}
+#jacks{display:grid;grid-template:repeat(2,auto)/repeat(12,minmax(46px,1fr));grid-auto-flow:column;gap:6px;min-width:620px}
+.jack{background:var(--jack);border:2px solid transparent;color:#aeb8c0;border-radius:5px;padding:7px 4px;display:flex;justify-content:center;align-items:center;gap:7px;font-variant-numeric:tabular-nums}
+.jack i,.key i{width:9px;height:9px;border-radius:50%;background:#454e56;display:inline-block}
+.jack.up{color:#fff}.up i,.key .f{background:var(--fast)}.up.slow i,.key .s{background:var(--slow)}.jack.off{text-decoration:line-through}.jack[aria-pressed=true]{border-color:#8fbcff}
+.key{display:flex;gap:18px;flex-wrap:wrap;color:#c3ccd3;font-size:13px;margin-top:12px}.key span{display:flex;gap:6px;align-items:center}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--dim);font-size:13px;text-align:left}th,td{padding:7px 16px;white-space:nowrap}tbody tr{border-top:1px solid var(--line)}
+.n{text-align:right}.mono{font-family:ui-monospace,monospace;font-size:14px}.empty{padding:16px;color:var(--dim);margin:0}
+tr.sel{background:color-mix(in srgb,var(--sel) 13%,transparent)}
+#login{max-width:430px;margin:9vh auto;padding:22px}#login form{display:grid;gap:12px;margin-top:14px}#login label.f{display:grid;gap:4px}
+.err{color:var(--bad)}#status:empty{display:none}
+</style>
+<section id="login" hidden>
+  <h1>Switch manager</h1>
+  <form>
+    <label class="f" id="hostbox">Switch address<input id="host" placeholder="http://192.168.0.1" autocomplete="off"></label>
+    <label class="f">API key<input id="key" type="password" autocomplete="off" required aria-describedby="hint"></label>
+    <span class="dim" id="hint">64 characters, from the api.key file next to the firmware project. It stays in this browser and is never sent.</span>
+    <label><input type="checkbox" id="keep"> Remember on this computer</label>
+    <button class="go">Connect</button><span class="err" role="alert" id="loginerr"></span>
+  </form>
+</section>
+<div id="app" hidden>
+<header><h1 id="name"></h1><span class="dim" id="about"></span><span class="grow"></span><span class="dim" id="status" role="status"></span><button id="out">Forget key</button></header>
+<main>
+  <section><div id="face"><div id="jacks"></div><div class="key"><span><i class="f"></i>1 Gbps</span><span><i class="s"></i>10 or 100 Mbps</span><span><i></i>No link</span><span id="total"></span></div></div></section>
+  <section><div class="bar"><h2 id="ptitle">Ports</h2><button id="all" hidden>Show all ports</button></div>
+    <div class="wide"><table><thead><tr><th>Port<th>Link<th class="n">In now<th class="n">Out now<th class="n">Received<th class="n">Sent<th class="n">Dropped<th class="n">Port VLAN<th class="n">Devices</thead><tbody id="ports"></tbody></table></div></section>
+  <section><div class="bar"><h2 id="dtitle">Devices</h2><span class="grow"></span><input id="find" type="search" placeholder="Filter by MAC address" aria-label="Filter by MAC address"><button id="scan">Refresh devices</button></div>
+    <div class="wide"><table><thead><tr><th>MAC address<th>Port<th>VLAN<th>Type</thead><tbody id="macs"></tbody></table></div><p class="empty" id="nomacs"></p></section>
+  <section><div class="bar"><h2>VLANs</h2></div>
+    <div class="wide"><table id="vtable"><thead><tr><th>ID<th>Name<th>Untagged ports<th>Tagged ports</thead><tbody id="vlans"></tbody></table></div><p class="empty" id="novlans"></p></section>
+</main></div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), enc=s=>new TextEncoder().encode(s), hex=b=>[...b].map(x=>x.toString(16).padStart(2,"0")).join(""), unhex=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));
+// SHA-256 written out because browsers disable crypto.subtle on plain http pages.
+const K=[],H0=[];for(let n=2;K.length<64;n++){let p=1;for(let i=2;i*i<=n;i++)if(n%i==0)p=0;if(p){const f=x=>(x-Math.floor(x))*2**32|0;if(H0.length<8)H0.push(f(Math.sqrt(n)));K.push(f(Math.cbrt(n)))}}
+function sha(m){const l=m.length,b=new Uint8Array((l+72>>6)<<6),v=new DataView(b.buffer),h=H0.slice(),w=new Int32Array(64),r=(x,n)=>x>>>n|x<<32-n;b.set(m);b[l]=128;v.setUint32(b.length-4,l*8);
+  for(let o=0;o<b.length;o+=64){let[A,B,C,D,E,F,G,H]=h;for(let i=0;i<64;i++){if(i<16)w[i]=v.getInt32(o+i*4);else{const x=w[i-15],y=w[i-2];w[i]=w[i-16]+w[i-7]+(r(x,7)^r(x,18)^x>>>3)+(r(y,17)^r(y,19)^y>>>10)}
+    const t=H+(r(E,6)^r(E,11)^r(E,25))+(E&F^~E&G)+K[i]+w[i]|0,u=(r(A,2)^r(A,13)^r(A,22))+(A&B^A&C^B&C)|0;H=G;G=F;F=E;E=D+t|0;D=C;C=B;B=A;A=t+u|0}
+    [A,B,C,D,E,F,G,H].forEach((x,i)=>h[i]=h[i]+x|0)}
+  const q=new DataView(new ArrayBuffer(32));h.forEach((x,i)=>q.setInt32(i*4,x));return new Uint8Array(q.buffer)}
+function hmac(k,m){const p=c=>Uint8Array.from({length:64},(_,i)=>(k[i]||0)^c),j=(a,b)=>{const r=new Uint8Array(a.length+b.length);r.set(a);r.set(b,a.length);return r};return sha(j(p(0x5c),sha(j(p(0x36),m))))}
+
+const onSwitch=location.protocol.startsWith("http")&&location.pathname==="/ui"; let base="",key=null,nonce=null,count=0,queue=Promise.resolve();
+const client=hex(crypto.getRandomValues(new Uint8Array(8)));
+class BadKey extends Error{}
+async function raw(u){const a=new AbortController(),t=setTimeout(()=>a.abort(),15000);try{return await(await fetch(base+u,{signal:a.signal,cache:"no-store"})).json()}finally{clearTimeout(t)}}
+// One request at a time: the switch only accepts signatures with a rising counter.
+function api(path){const run=async()=>{nonce??=(await raw("/api/v1/hello")).nonce;
+  for(let i=0;i<2;i++){const u=`/api/v1/${path}${path.includes("?")?"&":"?"}c=${client}&n=${(++count).toString(16).padStart(8,"0")}`,r=await raw(u+"&s="+hex(hmac(key,enc(`GET ${u}\n${nonce}`))));
+    if(r.error==="unauthorized"){nonce=r.nonce;continue}if(typeof r.error==="string")throw Error(r.error);return r}
+  throw new BadKey("The switch rejected this API key.")};
+  return queue=queue.then(run,run)}
+
+let ports=[],macs=null,vlans=null,last=null,sel=0,timer,scanned;
+const size=n=>{const u=["B","KB","MB","GB","TB","PB"];let i=0;while(n>=1000&&i<5){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
+const rate=n=>{n*=8;const u=["bps","Kbps","Mbps","Gbps"];let i=0;while(n>=1000&&i<3){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
+function row(cells,cls){const r=document.createElement("tr");if(cls)r.className=cls;for(const[t,c]of cells){const d=document.createElement("td");d.textContent=t;if(c)d.className=c;r.append(d)}return r}
+const range=m=>{const o=[];for(let i=0;i<24;i++)if(m>>i&1){let j=i;while(m>>j+1&1&&j<23)j++;o.push(i===j?i+1:`${i+1}-${j+1}`);i=j}return o.join(", ")||"None"};
+const link=p=>!p.enabled?"Disabled":!p.link?"No link":(p.speed===1000?"1 Gbps":p.speed+" Mbps")+(p.fullDuplex?"":", half duplex");
+function draw(){
+  const on=(m,p)=>m.hw===p.hw, jacks=$("jacks");
+  if(!jacks.children.length)ports.forEach(p=>{const b=document.createElement("button");b.append(document.createElement("i"),String(p.port));b.onclick=()=>{sel=sel===p.port?0:p.port;draw()};jacks.append(b)});
+  ports.forEach((p,i)=>{const b=jacks.children[i];b.className="jack"+(p.link?" up":"")+(p.link&&p.speed<1000?" slow":"")+(p.enabled?"":" off");b.setAttribute("aria-pressed",sel===p.port);b.setAttribute("aria-label",`Port ${p.port}, ${link(p)}`)});
+  $("total").textContent=`${ports.filter(p=>p.link).length} of ${ports.length} ports linked`;
+  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;
+  $("ports").replaceChildren(...ports.filter(p=>!sel||p.port===sel).map(p=>row([[p.port],[link(p)],[p.inRate==null?"–":rate(p.inRate),"n"],[p.outRate==null?"–":rate(p.outRate),"n"],[size(p.rxBytes),"n"],[size(p.txBytes),"n"],[(p.rxDiscards+p.txDiscards).toLocaleString(),"n"],[p.pvid||"–","n"],[macs?macs.filter(m=>on(m,p)).length:"–","n"]])));
+  const q=$("find").value.toLowerCase().replace(/[^0-9a-f]/g,""),port=m=>ports.find(p=>on(m,p))?.port,list=(macs||[]).filter(m=>(!sel||port(m)===sel)&&m.mac.replaceAll(":","").includes(q)).sort((a,b)=>(port(a)||99)-(port(b)||99)||a.mac.localeCompare(b.mac));
+  $("dtitle").textContent=sel?`Devices on port ${sel}`:"Devices";
+  $("macs").replaceChildren(...list.map(m=>row([[m.mac,"mono"],[port(m)??"Switch"],[m.vlan||"–"],[m.static?"Static":"Learned"]])));
+  $("nomacs").hidden=!!list.length;$("nomacs").textContent=!macs?"Reading the device table…":macs.length?"No devices match.":"The switch has not learned any devices yet.";
+  if(vlans){$("vtable").hidden=!vlans.vlans.length;$("vlans").replaceChildren(...vlans.vlans.map(v=>row([[v.id],[v.name||"–"],[range(v.members&~v.tagged)],[range(v.tagged)]])));
+    $("novlans").hidden=!!vlans.vlans.length;$("novlans").textContent=vlans.enabled?"No VLANs are set up.":"802.1Q VLANs are turned off. All ports share one network."}
+}
+async function poll(){clearTimeout(timer);
+  try{const r=await api("ports"),t=performance.now();
+    for(const p of r.ports){const o=last?.ports.find(x=>x.port===p.port),s=last&&(t-last.t)/1000;if(o&&s>0&&p.rxBytes>=o.rxBytes&&p.txBytes>=o.txBytes){p.inRate=(p.rxBytes-o.rxBytes)/s;p.outRate=(p.txBytes-o.txBytes)/s}}
+    ports=r.ports;last={ports,t};$("status").textContent="";draw()}
+  catch(e){if(e instanceof BadKey)return login(e.message);$("status").textContent="Switch not responding. Retrying…"}
+  if(key)timer=setTimeout(poll,document.hidden?30000:5000)}
+async function scan(){$("scan").disabled=true;$("scan").textContent="Reading…";
+  try{const all=[];for(let p=0;p<9;p++){const r=await api("macs?p="+p);if(r.error)throw Error("table");all.push(...r.macs)}
+    macs=[...new Map(all.map(m=>[m.mac+m.vlan,m])).values()];draw()}
+  catch(e){if(e instanceof BadKey)login(e.message);else $("status").textContent="Could not read the device table. Try again."}
+  $("scan").disabled=false;$("scan").textContent="Refresh devices"}
+function login(msg=""){clearTimeout(timer);key=nonce=null;$("app").hidden=true;$("login").hidden=false;$("hostbox").hidden=onSwitch;$("loginerr").textContent=msg;$("key").focus()}
+async function connect(k,host,keep){
+  key=unhex(k);base=onSwitch?"":host.replace(/\/+$/,"");if(base&&!/^https?:/.test(base))base="http://"+base;nonce=last=macs=null;
+  const s=await api("system");vlans=await api("vlans");const store=keep?localStorage:sessionStorage;try{store.setItem("switch-key",k);store.setItem("switch-host",base)}catch{}
+  $("key").value="";$("login").hidden=true;$("app").hidden=false;$("name").textContent=s.name||"Switch";document.title=(s.name||"Switch")+" manager";
+  $("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, firmware ${s.firmware.replace(/^.*Build (\d+).*$/,"$1")} build ${s.build}`;await poll();scan()}
+$("login").querySelector("form").onsubmit=async e=>{e.preventDefault();const k=$("key").value.trim().toLowerCase(),b=e.submitter;
+  if(!/^[0-9a-f]{64}$/.test(k)){$("loginerr").textContent="The key must be 64 characters, using 0-9 and a-f.";return}
+  if(!onSwitch&&!$("host").value.trim()){$("loginerr").textContent="Enter the switch address.";return}
+  $("loginerr").textContent="";b.disabled=true;try{await connect(k,$("host").value.trim(),$("keep").checked)}catch(x){login(x instanceof BadKey?x.message:"Could not reach the switch. Check the address and try again.")}b.disabled=false};
+$("out").onclick=()=>{for(const s of[localStorage,sessionStorage]){s.removeItem("switch-key");s.removeItem("switch-host")}login()};
+$("all").onclick=()=>{sel=0;draw()};$("find").oninput=draw;$("scan").onclick=scan;document.onvisibilitychange=()=>{if(!document.hidden&&key&&last)poll()};
+{const get=n=>{try{return sessionStorage.getItem(n)??localStorage.getItem(n)}catch{return null}},k=get("switch-key"),h=get("switch-host")||"";$("host").value=h;
+  if(k&&(onSwitch||h))connect(k,h,!!localStorage.getItem("switch-key")).catch(x=>login(x instanceof BadKey?x.message:"Could not reach the switch."));else login()}
+</script>
+</html>

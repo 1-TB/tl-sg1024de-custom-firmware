@@ -7,3 +7,6 @@ backup/
 __pycache__/
 *.log
 target/
+api.key
+node_modules/
+*.png

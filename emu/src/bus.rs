@@ -17,7 +17,8 @@ pub const INSN_PER_US: u64 = 100; // virtual clock: 100 instructions per microse
 
 impl Bus {
     pub fn new(flash: Vec<u8>) -> Self {
-        Bus { ram: vec![0; RAM_SIZE], flash: Flash::new(flash), sw: vec![0; 0x4000], soc: BTreeMap::new(), pc: 0, now: 0, uart: vec![], uart_total: 0, uart_in: Default::default(),
+        Bus { ram: { let mut r = vec![0; RAM_SIZE]; r[0x1DF30..0x20000].fill(0xA5); r }, // stack area holds a pattern, so its use can be measured
+             flash: Flash::new(flash), sw: vec![0; 0x4000], soc: BTreeMap::new(), pc: 0, now: 0, uart: vec![], uart_total: 0, uart_in: Default::default(),
             uart_ier: 0, uart_lcr: 0, timers: Default::default(), stats: BTreeMap::new(), unmapped: BTreeMap::new(), reset: false, gpio_low: 0, trace: false, st: crate::switch::SwitchState::new(), nic: Default::default() }
     }
     #[inline(always)]
