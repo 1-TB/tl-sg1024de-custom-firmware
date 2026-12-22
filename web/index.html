@@ -31,7 +31,12 @@ th{font-weight:500;color:var(--dim);font-size:13px;text-align:left}th,td{padding
 .n{text-align:right}.mono{font-family:ui-monospace,monospace;font-size:14px}.empty{padding:16px;color:var(--dim);margin:0}
 tr.sel{background:color-mix(in srgb,var(--sel) 13%,transparent)}
 #login{max-width:430px;margin:9vh auto;padding:22px}#login form{display:grid;gap:12px;margin-top:14px}#login label.f{display:grid;gap:4px}
-.err{color:var(--bad)}#status:empty{display:none}
+.err{color:var(--bad)}select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
+form.edit{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end;padding:14px 16px;border-bottom:1px solid var(--line)}form.edit label.f{display:grid;gap:4px}form.edit label.c{padding:8px 0}form.edit .all{flex-basis:100%;margin:0}
+#cells{flex-basis:100%;display:grid;grid-template:repeat(2,auto)/repeat(12,minmax(46px,1fr));grid-auto-flow:column;gap:6px;overflow-x:auto;padding:2px}#cells button{padding:7px 2px;font-variant-numeric:tabular-nums}
+.U{background:var(--sel)!important;border-color:var(--sel);color:#fff}@media(prefers-color-scheme:dark){.U{color:#0c0f11}}.T{border:2px dashed var(--sel);padding:6px 1px!important}
+#pending{position:sticky;top:0;z-index:2;background:#fff3d6;color:#3d2c00;border-bottom:1px solid #e8c56a}#pending div{max-width:1120px;margin:0 auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}#pending button{background:#fff;color:#3d2c00;border-color:#c9a03a}#pending #save{background:#3d2c00;color:#fff}
+td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
 </style>
 <section id="login" hidden>
   <h1>Switch manager</h1>
@@ -44,15 +49,22 @@ tr.sel{background:color-mix(in srgb,var(--sel) 13%,transparent)}
   </form>
 </section>
 <div id="app" hidden>
+<div id="pending" role="status" hidden><div><span class="grow" id="pendtext"></span><button id="save">Keep changes</button><button id="undo">Undo and restart</button></div></div>
 <header><h1 id="name"></h1><span class="dim" id="about"></span><span class="grow"></span><span class="dim" id="status" role="status"></span><button id="out">Forget key</button></header>
 <main>
   <section><div id="face"><div id="jacks"></div><div class="key"><span><i class="f"></i>1 Gbps</span><span><i class="s"></i>10 or 100 Mbps</span><span><i></i>No link</span><span id="total"></span></div></div></section>
-  <section><div class="bar"><h2 id="ptitle">Ports</h2><button id="all" hidden>Show all ports</button></div>
+  <section><div class="bar"><h2 id="ptitle">Ports</h2><button id="all" hidden>Show all ports</button><span class="dim" id="phint">Select a port above to change it.</span></div>
+    <form class="edit" id="pform" hidden><label class="c"><input type="checkbox" id="pon"> Port enabled</label>
+      <label class="f">Speed<select id="pspeed"><option value="auto">Automatic<option value="1000">1 Gbps<option value="100full">100 Mbps, full duplex<option value="100half">100 Mbps, half duplex<option value="10full">10 Mbps, full duplex<option value="10half">10 Mbps, half duplex</select></label>
+      <label class="c"><input type="checkbox" id="pflow"> Flow control</label><button class="go">Apply</button><span class="err" role="alert" id="perr"></span></form>
     <div class="wide"><table><thead><tr><th>Port<th>Link<th class="n">In now<th class="n">Out now<th class="n">Received<th class="n">Sent<th class="n">Dropped<th class="n">Port VLAN<th class="n">Devices</thead><tbody id="ports"></tbody></table></div></section>
   <section><div class="bar"><h2 id="dtitle">Devices</h2><span class="grow"></span><input id="find" type="search" placeholder="Filter by MAC address" aria-label="Filter by MAC address"><button id="scan">Refresh devices</button></div>
     <div class="wide"><table><thead><tr><th>MAC address<th>Port<th>VLAN<th>Type</thead><tbody id="macs"></tbody></table></div><p class="empty" id="nomacs"></p></section>
-  <section><div class="bar"><h2>VLANs</h2></div>
-    <div class="wide"><table id="vtable"><thead><tr><th>ID<th>Name<th>Untagged ports<th>Tagged ports</thead><tbody id="vlans"></tbody></table></div><p class="empty" id="novlans"></p></section>
+  <section><div class="bar"><h2>VLANs</h2><span class="grow"></span><button id="vadd">Add VLAN</button><button id="vmode"></button></div>
+    <form class="edit" id="vform" hidden><label class="f">ID<input id="vid" inputmode="numeric" size="5" required></label><label class="f">Name<input id="vname" maxlength="14" size="16" required></label>
+      <button class="go">Apply</button><button type="button" id="vcancel">Cancel</button><span class="err" role="alert" id="verr"></span>
+      <p class="dim all">Click a port to switch between not in this VLAN, <b>U</b> untagged and <b>T</b> tagged. An untagged port leaves its previous untagged VLAN. An untagged port you remove goes back to VLAN 1.</p><div id="cells"></div></form>
+    <div class="wide"><table id="vtable"><thead><tr><th>ID<th>Name<th>Untagged ports<th>Tagged ports<th></thead><tbody id="vlans"></tbody></table></div><p class="err" role="alert" id="verr2" style="padding:0 16px"></p><p class="empty" id="novlans"></p></section>
 </main></div>
 <script>
 "use strict";
@@ -69,15 +81,15 @@ function hmac(k,m){const p=c=>Uint8Array.from({length:64},(_,i)=>(k[i]||0)^c),j=
 const onSwitch=location.protocol.startsWith("http")&&location.pathname==="/ui"; let base="",key=null,nonce=null,count=0,queue=Promise.resolve();
 const client=hex(crypto.getRandomValues(new Uint8Array(8)));
 class BadKey extends Error{}
-async function raw(u){const a=new AbortController(),t=setTimeout(()=>a.abort(),15000);try{return await(await fetch(base+u,{signal:a.signal,cache:"no-store"})).json()}finally{clearTimeout(t)}}
+async function raw(u,method="GET"){const a=new AbortController(),t=setTimeout(()=>a.abort(),15000);try{return await(await fetch(base+u,{method,signal:a.signal,cache:"no-store"})).json()}finally{clearTimeout(t)}}
 // One request at a time: the switch only accepts signatures with a rising counter.
-function api(path){const run=async()=>{nonce??=(await raw("/api/v1/hello")).nonce;
-  for(let i=0;i<2;i++){const u=`/api/v1/${path}${path.includes("?")?"&":"?"}c=${client}&n=${(++count).toString(16).padStart(8,"0")}`,r=await raw(u+"&s="+hex(hmac(key,enc(`GET ${u}\n${nonce}`))));
+function api(path,method="GET"){const run=async()=>{nonce??=(await raw("/api/v1/hello")).nonce;
+  for(let i=0;i<2;i++){const u=`/api/v1/${path}${path.includes("?")?"&":"?"}c=${client}&n=${(++count).toString(16).padStart(8,"0")}`,r=await raw(u+"&s="+hex(hmac(key,enc(`${method} ${u}\n${nonce}`))),method);
     if(r.error==="unauthorized"){nonce=r.nonce;continue}if(typeof r.error==="string")throw Error(r.error);return r}
   throw new BadKey("The switch rejected this API key.")};
   return queue=queue.then(run,run)}
 
-let ports=[],macs=null,vlans=null,last=null,sel=0,timer,scanned;
+let ports=[],macs=null,vlans=null,last=null,sel=0,timer,undoAt=0,undone=0,edit=null,busy=false;
 const size=n=>{const u=["B","KB","MB","GB","TB","PB"];let i=0;while(n>=1000&&i<5){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
 const rate=n=>{n*=8;const u=["bps","Kbps","Mbps","Gbps"];let i=0;while(n>=1000&&i<3){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
 function row(cells,cls){const r=document.createElement("tr");if(cls)r.className=cls;for(const[t,c]of cells){const d=document.createElement("td");d.textContent=t;if(c)d.className=c;r.append(d)}return r}
@@ -85,24 +97,59 @@ const range=m=>{const o=[];for(let i=0;i<24;i++)if(m>>i&1){let j=i;while(m>>j+1&
 const link=p=>!p.enabled?"Disabled":!p.link?"No link":(p.speed===1000?"1 Gbps":p.speed+" Mbps")+(p.fullDuplex?"":", half duplex");
 function draw(){
   const on=(m,p)=>m.hw===p.hw, jacks=$("jacks");
-  if(!jacks.children.length)ports.forEach(p=>{const b=document.createElement("button");b.append(document.createElement("i"),String(p.port));b.onclick=()=>{sel=sel===p.port?0:p.port;draw()};jacks.append(b)});
+  if(!jacks.children.length)ports.forEach(p=>{const b=document.createElement("button");b.append(document.createElement("i"),String(p.port));b.onclick=()=>{sel=sel===p.port?0:p.port;fillPort();draw()};jacks.append(b)});
   ports.forEach((p,i)=>{const b=jacks.children[i];b.className="jack"+(p.link?" up":"")+(p.link&&p.speed<1000?" slow":"")+(p.enabled?"":" off");b.setAttribute("aria-pressed",sel===p.port);b.setAttribute("aria-label",`Port ${p.port}, ${link(p)}`)});
   $("total").textContent=`${ports.filter(p=>p.link).length} of ${ports.length} ports linked`;
-  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;
+  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;$("phint").hidden=!!sel;$("pform").hidden=!sel;
   $("ports").replaceChildren(...ports.filter(p=>!sel||p.port===sel).map(p=>row([[p.port],[link(p)],[p.inRate==null?"–":rate(p.inRate),"n"],[p.outRate==null?"–":rate(p.outRate),"n"],[size(p.rxBytes),"n"],[size(p.txBytes),"n"],[(p.rxDiscards+p.txDiscards).toLocaleString(),"n"],[p.pvid||"–","n"],[macs?macs.filter(m=>on(m,p)).length:"–","n"]])));
   const q=$("find").value.toLowerCase().replace(/[^0-9a-f]/g,""),port=m=>ports.find(p=>on(m,p))?.port,list=(macs||[]).filter(m=>(!sel||port(m)===sel)&&m.mac.replaceAll(":","").includes(q)).sort((a,b)=>(port(a)||99)-(port(b)||99)||a.mac.localeCompare(b.mac));
   $("dtitle").textContent=sel?`Devices on port ${sel}`:"Devices";
   $("macs").replaceChildren(...list.map(m=>row([[m.mac,"mono"],[port(m)??"Switch"],[m.vlan||"–"],[m.static?"Static":"Learned"]])));
   $("nomacs").hidden=!!list.length;$("nomacs").textContent=!macs?"Reading the device table…":macs.length?"No devices match.":"The switch has not learned any devices yet.";
-  if(vlans){$("vtable").hidden=!vlans.vlans.length;$("vlans").replaceChildren(...vlans.vlans.map(v=>row([[v.id],[v.name||"–"],[range(v.members&~v.tagged)],[range(v.tagged)]])));
+  if(vlans){$("vtable").hidden=!vlans.vlans.length;$("vlans").replaceChildren(...vlans.vlans.map(v=>row([[v.id],[v.name||"–"],[range(v.members&~v.tagged)],[range(v.tagged)],["","n"]])));$("vlans").querySelectorAll("tr").forEach((tr,i)=>{const v=vlans.vlans[i];const add=(t,f)=>{const b=document.createElement("button");b.className="small";b.textContent=t;b.setAttribute("aria-label",`${t} VLAN ${v.id}`);b.onclick=f;tr.lastChild.append(b)};add("Edit",()=>openVlan(v));if(v.id>1)add("Delete",()=>removeVlan(v))});$("vadd").hidden=!vlans.enabled;$("vmode").textContent=vlans.enabled?"Turn off VLANs":"Turn on VLANs";
     $("novlans").hidden=!!vlans.vlans.length;$("novlans").textContent=vlans.enabled?"No VLANs are set up.":"802.1Q VLANs are turned off. All ports share one network."}
 }
-async function poll(){clearTimeout(timer);
+async function poll(){clearTimeout(timer);if(busy)return;
   try{const r=await api("ports"),t=performance.now();
     for(const p of r.ports){const o=last?.ports.find(x=>x.port===p.port),s=last&&(t-last.t)/1000;if(o&&s>0&&p.rxBytes>=o.rxBytes&&p.txBytes>=o.txBytes){p.inRate=(p.rxBytes-o.rxBytes)/s;p.outRate=(p.txBytes-o.txBytes)/s}}
-    ports=r.ports;last={ports,t};$("status").textContent="";draw()}
+    ports=r.ports;last={ports,t};setUndo(r.undoIn);$("status").textContent="";if(undone&&!r.undoIn&&undone<Date.now())vlans=await api("vlans");undone=undoAt;draw()}
   catch(e){if(e instanceof BadKey)return login(e.message);$("status").textContent="Switch not responding. Retrying…"}
   if(key)timer=setTimeout(poll,document.hidden?30000:5000)}
+// Changes. The switch applies them at once but restarts with its saved settings unless "save" follows in time.
+const UNDO=90;
+function setUndo(s){undoAt=s?Date.now()+s*1000:0;tick()}
+function tick(){const s=Math.max(0,Math.ceil((undoAt-Date.now())/1000));$("pending").hidden=!undoAt;if(undoAt)$("pendtext").textContent=s?`Changes are active but not saved. The switch restarts and undoes them in ${s} s unless you keep them.`:"The switch is restarting with its saved settings. This takes about a minute."}
+setInterval(()=>{if(undoAt)tick()},500);
+async function change(calls,errbox){if(busy)return false;busy=true;clearTimeout(timer);errbox.textContent="";let ok=true;document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=true);
+  try{for(const c of calls){const r=await api(c+(c.includes("?")?"&":"?")+"undo="+UNDO,"POST");setUndo(r.undoIn)}}
+  catch(e){ok=false;if(e instanceof BadKey){busy=false;login(e.message);return false}errbox.textContent=e.name==="AbortError"||e instanceof TypeError?"The switch did not answer. If this change cut you off, it undoes itself within "+UNDO+" s.":e.message[0].toUpperCase()+e.message.slice(1)+"."}
+  try{vlans=await api("vlans")}catch{}
+  document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=false);busy=false;await poll();return ok}
+function fillPort(){const p=ports.find(x=>x.port===sel);if(!p)return;$("perr").textContent="";$("pon").checked=!!p.enabled;$("pspeed").value=p.speedSetting;$("pflow").checked=!!p.flowControl;flowRule()}
+function flowRule(){const ok=["auto","1000"].includes($("pspeed").value);$("pflow").disabled=!ok;if(!ok)$("pflow").checked=false}
+$("pspeed").onchange=flowRule;
+$("pform").onsubmit=async e=>{e.preventDefault();const p=ports.find(x=>x.port===sel),q=[];if(+$("pon").checked!==p.enabled)q.push("enabled="+ +$("pon").checked);if($("pspeed").value!==p.speedSetting)q.push("speed="+$("pspeed").value);if(+$("pflow").checked!==p.flowControl)q.push("flowControl="+ +$("pflow").checked);
+  if(!q.length){$("perr").textContent="Nothing changed.";return}if(await change([`port?port=${sel}&${q.join("&")}`],$("perr")))fillPort()};
+const mask=n=>(n>>>0).toString(16).padStart(6,"0"),setVlan=(v)=>`vlan?id=${v.id}&name=${v.name.replace(/[^\w-]/g,"-")||"VLAN"+v.id}&members=${mask(v.members)}&tagged=${mask(v.tagged)}`;
+function openVlan(v){edit=v?{...v}:{id:0,name:"",members:0,tagged:0};$("vform").hidden=false;$("vid").value=v?.id||"";$("vid").disabled=!!v;$("vname").value=edit.name;$("verr").textContent="";cells();$(v?"vname":"vid").focus()}
+function cells(){$("cells").replaceChildren(...ports.map((p,i)=>{const b=document.createElement("button"),bit=1<<i,s=!(edit.members&bit)?"":edit.tagged&bit?"T":"U";b.type="button";b.className=s;b.textContent=p.port+(s?" "+s:"");b.setAttribute("aria-label",`Port ${p.port}, ${s==="U"?"untagged":s==="T"?"tagged":"not in this VLAN"}`);
+  b.onclick=()=>{if(!s)edit.members|=bit;else if(s==="U")edit.tagged|=bit;else{edit.members&=~bit;edit.tagged&=~bit}cells();$("cells").children[i].focus()};return b}))}
+// Order matters: a port must join a VLAN before it can use it as its own, and leave the old one last.
+function plan(now,all,ports){const old=all.find(v=>v.id===now.id)||{members:0,tagged:0},vs=new Map(all.map(v=>[v.id,{...v}])),calls=[],one=vs.get(1),bits=f=>ports.reduce((m,p,i)=>f(p,1<<i,i)?m|1<<i:m,0);
+  const home=bits((p,b)=>p.pvid===now.id&&!(now.members&b)),join=bits((p,b)=>now.members&b&&!(now.tagged&b)&&p.pvid!==now.id);
+  if(home&&now.id===1)throw Error("VLAN 1 is the own VLAN of port "+range(home)+". Make it untagged in another VLAN instead");
+  if(home){one.members|=home;one.tagged&=~home;calls.push(setVlan(one));ports.forEach((p,i)=>{if(home>>i&1)calls.push(`pvid?port=${p.port}&id=1`)})}
+  calls.push(setVlan(now));vs.set(now.id,{...now});
+  const left=new Set();ports.forEach((p,i)=>{if(join>>i&1){calls.push(`pvid?port=${p.port}&id=${now.id}`);const o=vs.get(p.pvid);if(o&&o.members>>i&1&&!(o.tagged>>i&1)&&(o.members&~(1<<i))){o.members&=~(1<<i);left.add(o)}}});
+  for(const o of left)calls.push(setVlan(o));return calls}
+$("vform").onsubmit=async e=>{e.preventDefault();const err=t=>$("verr").textContent=t,id=+$("vid").value,name=$("vname").value.trim();
+  if(!Number.isInteger(id)||id<1||id>4094)return err("The ID must be 1 to 4094.");if(!/^[\w-]{1,14}$/.test(name))return err("Use 1 to 14 letters, digits, - or _ for the name.");if(!edit.members)return err("Choose at least one port.");
+  if(!$("vid").disabled&&vlans.vlans.some(v=>v.id===id))return err("That VLAN already exists. Use Edit instead.");
+  let calls;try{calls=plan({...edit,id,name},vlans.vlans,ports)}catch(x){return err(x.message+".")}if(await change(calls,$("verr")))$("vform").hidden=true};
+async function removeVlan(v){if(confirm(`Delete VLAN ${v.id} (${v.name})? Ports that use it as their own VLAN go back to VLAN 1.`)){$("vform").hidden=true;await change(["vlan/delete?id="+v.id],$("verr2"))}}
+$("vadd").onclick=()=>openVlan();$("vcancel").onclick=()=>{$("vform").hidden=true};
+$("vmode").onclick=()=>{if(!vlans.enabled||confirm("Turn off VLANs? All VLANs are removed and all ports share one network.")){$("vform").hidden=true;change(["vlan/mode?on="+ +!vlans.enabled],$("verr2"))}};
+$("save").onclick=()=>change(["save"],$("status"));$("undo").onclick=()=>{if(confirm("Restart the switch now? Everything connected to it loses its network for about a minute."))change(["restart"],$("status"))};
 async function scan(){$("scan").disabled=true;$("scan").textContent="Reading…";
   try{const all=[];for(let p=0;p<9;p++){const r=await api("macs?p="+p);if(r.error)throw Error("table");all.push(...r.macs)}
     macs=[...new Map(all.map(m=>[m.mac+m.vlan,m])).values()];draw()}

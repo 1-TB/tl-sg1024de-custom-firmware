@@ -1,6 +1,6 @@
-# Switch API, version 1 (read-only)
+# Switch API, version 1
 
-`GET /api/v1/<call>` on port 80. Answers are JSON with status 200; failures have an `error` field.
+Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on port 80. Answers are JSON with status 200; failures have an `error` field.
 
 | Call | Answer |
 |---|---|
@@ -10,11 +10,30 @@
 | `vlans` | 802.1Q VLANs; `members` and `tagged` are bit masks, bit 0 = port 1 |
 | `macs?p=0..8` | One ninth of the MAC table. Match `hw` with `ports`. On the real switch a page takes about 0.9 s. |
 
+## Changes
+
+| Call | Parameters |
+|---|---|
+| `port` | `port=1..24` and any of `enabled=0/1`, `speed=auto/1000/100full/100half/10full/10half`, `flowControl=0/1` (only with auto or 1000) |
+| `vlan/mode` | `on=0/1`: 802.1Q VLANs. Turning them off removes all VLANs. |
+| `vlan` | `id`, `name` (1 to 14 letters, digits, `-`, `_`), `members`, `tagged` (hex port masks). Adds or replaces a VLAN. |
+| `pvid` | `port`, `id`: VLAN for untagged traffic coming in. The port must be a member. |
+| `vlan/delete` | `id`. Ports that used it as their own VLAN go back to VLAN 1. |
+| `save` | Keeps all changes: writes the settings to flash once |
+| `restart` | Restarts the switch, which drops unsaved changes |
+
+**A change works at once but is not saved.** It starts a timer (`undo=5..600` seconds, default 60; every change restarts
+it). Without a `save` in time, the switch restarts with its last saved settings, so a change that cuts you off undoes
+itself. The restart interrupts the whole network for about a minute. `undoIn` shows the seconds left.
+
+While the timer runs, nothing is written to flash, including changes made on the stock pages. TP-Link's own setters
+write flash on every change; `save_hook` in `src/api.c` holds that back.
+
 ## Signing
 
 1. Get `nonce` from `hello`. Pick a random client ID (16 lowercase hex digits) and a counter that starts at 1.
 2. URL = `/api/v1/<call>?<parameters>&c=<client ID>&n=<counter, 8 hex digits>`
-3. Signature = HMAC-SHA256(key, `GET <URL>\n<nonce>`), in lowercase hex. Append `&s=<signature>`.
+3. Signature = HMAC-SHA256(key, `<method> <URL>\n<nonce>`), in lowercase hex. Append `&s=<signature>`.
 4. Raise the counter for every request. One client must send its requests one after another.
 5. On `"error":"unauthorized"` take the `nonce` from that answer and try once more. A second refusal means a wrong key.
 
@@ -23,7 +42,7 @@ The nonce changes when the switch restarts and when more than 8 clients have use
 ## Limits
 
 - Requests are authenticated; nothing is encrypted. Anyone who can capture the traffic can read the answers, and
-  someone who can alter it can fake answers or change the page served at `/ui`.
+  someone who can alter it can fake answers, take over a request they block, or change the page served at `/ui`.
 - The key is inside the firmware image. `api.key` and `build/build3.bin` are secrets, and the stock updater sends the
   image unencrypted. A new key needs a new image.
-- State lives in the top 512 bytes of RAM, above the stack. In the emulator the stock firmware never touches it; not yet confirmed on the switch.
+- State lives in RAM above the stack (0xBF01FA00). In the emulator the stock firmware never touches it; not yet confirmed on the switch.

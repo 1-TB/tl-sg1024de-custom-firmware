@@ -4,6 +4,8 @@
 set -eu; cd "$(dirname "$0")/.."; umask 077; D=${EMU_DIR:-build/emu}; mkdir -p "$D"; PORT=${PORT:-8027}
 FRESH=0; IMG=; for a in "$@"; do case $a in --fresh) FRESH=1 ;; *) IMG=$a ;; esac; done
 if [ -n "$IMG" ] || [ $FRESH = 1 ] || [ ! -f "$D/flash.bin" ]; then python3 -I tools/mkflash.py "${IMG:-stock/stock.bin}" "$D/flash.bin"; fi
+# ERASE_CONFIG=1: start with blank settings, as after a power cut during a save
+[ -z "${ERASE_CONFIG:-}" ] || python3 -I -c "import sys; f=open(sys.argv[1],'r+b'); f.seek(0x1FE000); f.write(b'\xff'*0x1000)" "$D/flash.bin"
 [ -x emu/target/release/emu ] || (cd emu && cargo build --release)
 N=$(mktemp -d /tmp/emu-net.XXXXXX)   # SELinux keeps passt out of the project folder
 passt -q -f -1 -s "$N/sock" -a 10.99.0.27 -n 24 -g 10.99.0.1 --no-map-gw --no-dhcpv6 --no-ndp --no-ra --no-dhcp-dns --no-dhcp-search -t "127.0.0.1/$PORT:80" -u none & P=$!

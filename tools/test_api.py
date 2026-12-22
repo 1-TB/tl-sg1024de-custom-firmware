@@ -1,5 +1,5 @@
 """API tests against a running emulator: signing, replay, and agreement with the stock web pages. usage: SWITCH_URL=http://127.0.0.1:PORT test_api.py"""
-import gzip, http.cookiejar, os, pathlib, re, sys, time, urllib.parse, urllib.request
+import gzip, json, http.cookiejar, os, pathlib, re, sys, time, urllib.parse, urllib.request
 from api import Api
 ROOT = pathlib.Path(__file__).resolve().parent.parent; B = os.environ['SWITCH_URL']; assert '127.0.0.1' in B, 'emulator only'
 key = bytes.fromhex((ROOT / 'api.key').read_text()); bad = 0
@@ -22,7 +22,7 @@ z = Api(B, key); z.nonce = '0' * 32; check('wrong nonce', denied(z.raw(z.sign('s
 old = a.sign('system'); before = a.raw('/api/v1/hello')['nonce']; a2 = [Api(B, key) for _ in range(12)]
 check('12 more clients all get in', all(x.get('system') == good for x in a2)); after = a.raw('/api/v1/hello')['nonce']
 check('client table overflow renews the nonce and kills old signatures', before != after and denied(a.raw(old))); check('first client recovers', a.get('system') == good)
-login = web('/'); check('stock pages still need a login', b'logonInfo' in login and b'logonInfo' in web('/PortSettingRpm.htm') and b'logonInfo' in web('/api/v1/system', b'x=1'))
+login = web('/'); check('stock pages still need a login', b'logonInfo' in login and b'logonInfo' in web('/PortSettingRpm.htm') and denied(json.loads(web('/api/v1/system', b'x=1'))))
 check('web manager is served intact', gzip.decompress(web('/ui')) == (ROOT / 'web/index.html').read_bytes())
 pw = re.search(r"^SWITCH_PASSWORD='(.*)'$", (ROOT.parent / 'tplink-unifi-bridge/.env').read_text(), re.M)[1]
 web('/logon.cgi', urllib.parse.urlencode({'username': 'admin', 'password': pw, 'cpassword': '', 'logon': 'Login'}).encode()); check('stock login still works', b'Menu.htm' in web('/'))

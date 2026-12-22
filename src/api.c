@@ -31,11 +31,39 @@ void *memset(void *p, int v, u32 n) { volatile u8 *b = p; while (n--) *b++ = v; 
 #define PORTS 24
 static u32 reg_read(int unit, u32 reg) { u32 v = 0; reg_get(unit, reg, &v); return v; }
 
-/* The 2 KB above the stack top. Nothing in the stock firmware uses it, and it is not cleared at boot: check the magic. */
+/* State lives in the 2 KB above the stack top, which the stock firmware never uses. The bootloader's stack reaches down to 0xBF01FDC8, so stay below that.
+   READY is a counter of the TDDP protocol, which build 2 turned off. Startup zeroes it, so every boot gets a new nonce. */
 #define CLIENTS 8
-struct state { u32 magic, nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 check; };
-#define S ((volatile struct state *)0xBF01FE00)
+struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending; };
+#define S ((volatile struct state *)0xBF01FA00)
+#define READY (*(volatile u32 *)0xBF013214)
 #define MAGIC 0x54505357u
+#define COUNTDOWN (*(volatile int *)0xBF0013E0)                   /* seconds until the stock main loop restarts the switch, 0 = off */
+
+/* The stock setters write the whole configuration to flash every time. build3.py makes the save function start here instead:
+   while a change waits for confirmation nothing is saved, so the undo restart really restores the old settings.
+   READY is 0 during boot, so a factory reset of damaged settings still saves. Uses only registers a function may destroy. */
+__asm__(".section .text\n.set push\n.set noreorder\n.set noat\n.globl save_hook\n.type save_hook,@function\nsave_hook:\n"
+    "lui $t0, 0xBF01\nlw $t1, 0x3214($t0)\nlui $t2, 0x5450\nori $t2, $t2, 0x5357\nbne $t1, $t2, 1f\nlui $t0, 0xBF02\n"     /* READY != MAGIC */
+    "lw $t1, -0x590($t0)\nbeqz $t1, 1f\nlui $t0, 0xBF00\n"                                                                  /* !S->pending */
+    "lw $t1, 0x13E0($t0)\nblez $t1, 1f\nnop\njr $ra\nmove $v0, $zero\n"                                                    /* COUNTDOWN <= 0 */
+    "1: addiu $sp, $sp, -0x28\nj 0xBFC4F1B0\nsw $ra, 0x24($sp)\n.size save_hook, .-save_hook\n.set pop\n");
+_Static_assert(__builtin_offsetof(struct state, pending) == 0x70, "save_hook reads 0xBF01FA70");
+
+/* Setters. They change the running switch and the settings in RAM. */
+#define save_config  FN(0xBFC4F1A8, int, void)
+#define set_enabled  FN(0xBFC56BB4, int, int, int)
+#define set_config   FN(0xBFC568B0, int, int, u8 *)
+#define set_pvid     FN(0xBFC53D38, int, int, int)
+#define set_pvid2    FN(0xBFC53B34, int, int, int)                /* the stock page calls these two after set_pvid, with 0 */
+#define set_pvid3    FN(0xBFC53A90, int, int, int)
+#define set_vlanmode FN(0xBFC42E50, int, int, int)                /* 2 = 802.1Q, on */
+#define vlan_find    FN(0xBFC53B8C, int, int, u16 *, u16 *)       /* id, position, slot (0x20 = table full) */
+#define vlan_set     FN(0xBFC54480, int, int, const char *, u32 *, u32 *)
+#define vlan_del     FN(0xBFC54668, int, int)
+#define vlan_join    FN(0xBFC54588, int, int, int, int)           /* id, port, tagged */
+#define vlan_count   FN(0xBFC53E40, int, int, u16 *)              /* number of VLANs a port is in */
+#define vlan_done    FN(0xBFC559F0, int, void)                    /* the stock page calls it after VLAN changes */
 
 typedef struct { u8 *conn; int n; char b[120]; } out;
 static void flush(out *o) { if (o->n) http_send(o->conn, o->b, o->n); o->n = 0; }
@@ -68,23 +96,22 @@ static u32 cycles(void) { u32 v; __asm__ volatile("mfc0 %0, $9" : "=r"(v)); retu
 
 static void new_nonce(void) {
     sha s; u32 r[8]; hmac_init(&s, API_KEY);
-    for (int i = 0; i < 0x200 / 4; i++) { u32 v = ((volatile u32 *)0xBF01FE00)[i]; sha_add(&s, &v, 4); }     /* leftovers, includes the old nonce */
+    for (int i = 0; i < 0x600 / 4; i++) { u32 v = ((volatile u32 *)0xBF01FA00)[i]; sha_add(&s, &v, 4); }     /* leftovers, includes the old nonce */
     for (int i = 0; i < 28; i++) { u32 v = reg_read(0, 0x1204 + 256 * i) + cycles(); sha_add(&s, &v, 4); }     /* traffic counters and timing */
     hmac_end(&s, API_KEY, r);
     for (int i = 0; i < 4; i++) S->nonce[i] = r[i];
     for (int i = 0; i < CLIENTS; i++) S->c[i].id[0] = S->c[i].id[1] = S->c[i].n = 0;
-    S->magic = MAGIC; S->check = ~MAGIC;
 }
 static int from_hex(const u8 *p, int digits, u32 *v) {
     for (*v = 0; digits--; p++) { u32 c = *p, x = c - '0' < 10 ? c - '0' : c - 'a' < 6 ? c - 'a' + 10 : 16; if (x > 15) return 0; *v = *v << 4 | x; }
     return 1;
 }
-/* The URL must end in [?&]c=<16 hex>&n=<8 hex>&s=<64 hex>. s = HMAC-SHA256(key, "GET " + URL before "&s=" + "\n" + nonce in hex). */
-static int authorized(const u8 *url, int len) {
+/* The URL must end in [?&]c=<16 hex>&n=<8 hex>&s=<64 hex>. s = HMAC-SHA256(key, method + " " + URL before "&s=" + "\n" + nonce in hex). */
+static int authorized(const u8 *url, int len, int post) {
     sha s; u32 r[8], id[2], n, x, bad = 0; const u8 *t = url + len - 96;
     if (len < 106 || (t[-1] != '?' && t[-1] != '&') || t[0] != 'c' || t[1] != '=' || t[18] != '&' || t[19] != 'n' || t[20] != '=' || t[29] != '&' || t[30] != 's' || t[31] != '=') return 0;
     if (!from_hex(t + 2, 8, id) || !from_hex(t + 10, 8, id + 1) || !from_hex(t + 21, 8, &n) || !n || !(id[0] | id[1])) return 0;
-    hmac_init(&s, API_KEY); sha_add(&s, "GET ", 4); sha_add(&s, url, len - 67); sha_byte(&s, '\n');
+    hmac_init(&s, API_KEY); sha_add(&s, post ? "POST " : "GET ", post ? 5 : 4); sha_add(&s, url, len - 67); sha_byte(&s, '\n');
     for (int i = 0; i < 32; i++) { x = S->nonce[i >> 3] >> (28 - 4 * (i & 7)) & 15; sha_byte(&s, x < 10 ? '0' + x : 'a' + x - 10); }
     hmac_end(&s, API_KEY, r);
     for (int i = 0; i < 8; i++) { if (!from_hex(t + 32 + 8 * i, 8, &x)) return 0; bad |= x ^ r[i]; }
@@ -110,19 +137,22 @@ static void system_info(out *o) {
     for (int i = 0; i < 68; i++) t[i] = 0;
     get_firmware(t); str(o, ",\"firmware\":"); quoted(o, t, 64); num(o, ",\"build\":", API_BUILD); num(o, ",\"ports\":", PORTS); ch(o, '}');
 }
+static const struct { char name[8]; u8 bits; } SPEEDS[6] = { {"auto", 0xFC}, {"10half", 0x40}, {"10full", 0x20}, {"100half", 0x10}, {"100full", 8}, {"1000", 0x84} };
+static int speed_of(u32 cfg) { for (int i = 1; i < 6; i++) if ((cfg & 0xFC) == SPEEDS[i].bits) return i; return 0; }
+static u32 pending(void) { return S->pending && COUNTDOWN > 0 ? COUNTDOWN : 0; }
 static void counter(out *o, const char *key, u32 reg) {            /* 64-bit byte counter, high word first */
     u32 h, l, h2 = reg_read(0, reg); do { h = h2; l = reg_read(0, reg + 4); h2 = reg_read(0, reg); } while (h != h2);
     str(o, key); dec(o, h, l);
 }
 static void ports(out *o) {
-    str(o, "{\"ports\":[");
+    num(o, "{\"undoIn\":", pending()); str(o, ",\"ports\":[");
     for (int p = 0; p < PORTS; p++) {
         u32 on = 0, l[8] = {0}, lp = 0, hp = 0; u16 pvid = 0; u8 cfg[4] = {0};
         port_enabled(p, &on); port_link(p, l); port_config(p, cfg); port_pvid(p, &pvid); logical_port(&lp, p); hw_port(lp, &hp);
         u32 up = l[0] >> 24, r = 0x1200 + 256 * (hp & 31);
         num(o, p ? ",{\"port\":" : "{\"port\":", p + 1); num(o, ",\"enabled\":", !!on); num(o, ",\"link\":", !!up);
         num(o, ",\"speed\":", !up ? 0 : l[2] == 0 ? 10 : l[2] == 1 ? 100 : l[2] == 2 ? 1000 : 0); num(o, ",\"fullDuplex\":", up && l[1]);
-        num(o, ",\"config\":", cfg[0]); num(o, ",\"pvid\":", pvid); num(o, ",\"hw\":", hp);
+        str(o, ",\"speedSetting\":"); quoted(o, SPEEDS[speed_of(cfg[0])].name, 8); num(o, ",\"flowControl\":", cfg[0] & 1); num(o, ",\"pvid\":", pvid); num(o, ",\"hw\":", hp);
         counter(o, ",\"rxBytes\":", r); counter(o, ",\"txBytes\":", r + 8);
         num(o, ",\"rxUnicast\":", reg_read(0, r + 0x14)); num(o, ",\"rxMulticast\":", reg_read(0, r + 0x18)); num(o, ",\"rxBroadcast\":", reg_read(0, r + 0x1C));
         num(o, ",\"txUnicast\":", reg_read(0, r + 0x20)); num(o, ",\"txMulticast\":", reg_read(0, r + 0x24)); num(o, ",\"txBroadcast\":", reg_read(0, r + 0x28));
@@ -154,30 +184,119 @@ static void macs(out *o, int page) {
     }
     num(o, "],\"page\":", page); str(o, ",\"pages\":9"); num(o, ",\"error\":", err); ch(o, '}');
 }
+/* Changes. Each returns 0 or an error text. url is the signed part, so all parameters are authentic. */
+static const u8 *param(const u8 *u, int len, const char *name) {
+    for (const u8 *e = u + len; u < e; u++) if (*u == '?' || *u == '&') { const u8 *p = u + 1; const char *n = name; while (*n && *p == (u8)*n) p++, n++; if (!*n && *p == '=') return p + 1; }
+    return 0;
+}
+static int number(const u8 *u, int len, const char *name, u32 lo, u32 hi, int base) {     /* -1 missing, -2 bad */
+    const u8 *p = param(u, len, name); u32 v = 0; int n = 0; if (!p) return -1;
+    for (; *p != '&' && *p > ' '; p++, n++) { u32 c = *p, x = c - '0' < 10 ? c - '0' : c - 'a' < 6 ? c - 'a' + 10 : 99; if (x >= (u32)base || n > 6) return -2; v = v * base + x; }
+    return n && v >= lo && v <= hi ? (int)v : -2;
+}
+static int vlan_read(int id, u32 v[10]) {                          /* 1 if the VLAN exists */
+    u16 at = 0, slot = 0x20; for (int i = 0; i < 10; i++) v[i] = 0;
+    vlan_find(id, &at, &slot); if (slot >= 0x20) return 0;
+    vlan_get(slot, (u8 *)v); return ((u8 *)v)[0x24] && *(u16 *)v == id;
+}
+static int is_q(void) { u32 m = 0; vlan_mode(&m); return m == 2; }
+static const char *change_port(const u8 *u, int len) {
+    int port = number(u, len, "port", 1, PORTS, 10), on = number(u, len, "enabled", 0, 1, 10), flow = number(u, len, "flowControl", 0, 1, 10), sp = -1; u8 cfg[4] = {0}; const u8 *p = param(u, len, "speed");
+    if (port < 0) return "port must be 1 to 24";
+    if (on == -2 || flow == -2) return "enabled and flowControl must be 0 or 1";
+    if (p) { for (int i = 0; i < 6; i++) { const char *n = SPEEDS[i].name; int k = 0; while (n[k] && p[k] == (u8)n[k]) k++; if (!n[k] && p[k] == '&') sp = i; }
+        if (sp < 0) return "speed must be auto, 10half, 10full, 100half, 100full or 1000"; }
+    if (on < 0 && flow < 0 && sp < 0) return "nothing to change";
+    if (flow >= 0 || sp >= 0) {
+        port_config(port - 1, cfg);
+        if (sp >= 0) cfg[0] = (cfg[0] & 3) | SPEEDS[sp].bits;
+        if (flow >= 0) cfg[0] = (cfg[0] & 0xFC) | (flow ? 3 : 0);
+        if ((cfg[0] & 3) && !(cfg[0] & 0x80)) return "flow control needs speed auto or 1000; send flowControl=0";
+        if (set_config(port - 1, cfg)) return "!the switch refused the port settings";
+    }
+    if (on >= 0 && set_enabled(port - 1, on)) return "!the switch refused the port state";
+    return 0;
+}
+static const char *change_pvid(const u8 *u, int len) {
+    int port = number(u, len, "port", 1, PORTS, 10), id = number(u, len, "id", 1, 4094, 10); u32 v[10];
+    if (port < 0 || id < 0) return "port must be 1 to 24 and id 1 to 4094";
+    if (!is_q()) return "802.1Q VLANs are off";
+    if (!vlan_read(id, v)) return "no such VLAN";
+    if (!(v[5] >> (port - 1) & 1)) return "the port is not a member of this VLAN";
+    return set_pvid(port - 1, id) || set_pvid2(port - 1, 0) || set_pvid3(port - 1, 0) ? "!the switch refused the port VLAN" : 0;
+}
+static const char *change_vlan(const u8 *u, int len) {
+    int id = number(u, len, "id", 1, 4094, 10), m = number(u, len, "members", 1, 0xFFFFFF, 16), t = number(u, len, "tagged", 0, 0xFFFFFF, 16), n = 0, exists; u32 v[10], mem[2] = {0}, tag[2] = {0}; char name[16] = {0};
+    const u8 *p = param(u, len, "name");
+    if (id < 0) return "id must be 1 to 4094";
+    if (m < 0 || t < 0 || (t & ~m)) return "members and tagged must be hex port masks, with tagged inside members";
+    if (!p) return "name is missing";
+    for (; *p != '&'; p++) { u32 c = *p, l = c | 32; if (n > 13 || !((l >= 'a' && l <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return "name: up to 14 letters, digits, - or _"; name[n++] = c; }
+    if (!is_q()) return "802.1Q VLANs are off";
+    exists = vlan_read(id, v);
+    if (exists) {
+        u32 gone = v[5] & ~m & 0xFFFFFF; u16 pvid;
+        for (int i = 0; i < PORTS; i++) if (gone >> i & 1) {
+            pvid = 0; port_pvid(i, &pvid); if (pvid == id) return "a removed port still uses this VLAN as its port VLAN";
+            if (id == 1 && vlan_count(i, 0) < 2) return "a removed port would be in no VLAN";
+        }
+        for (int i = 0; i < PORTS; i++) if ((gone >> i & 1) && vlan_count(i, 0) < 2) vlan_join(1, i, 0);
+    }
+    mem[0] = m; tag[0] = t; int bad = vlan_set(id, name, mem, tag); vlan_done();
+    return !bad ? 0 : exists ? "!the switch refused the VLAN" : "!the switch refused the VLAN; it holds 32 at most";
+}
+static const char *delete_vlan(const u8 *u, int len) {
+    int id = number(u, len, "id", 2, 4094, 10); u32 v[10], one[10]; u16 pvid;
+    if (id < 0) return "id must be 2 to 4094";
+    if (!is_q()) return "802.1Q VLANs are off";
+    if (!vlan_read(id, v)) return "no such VLAN";
+    vlan_read(1, one);                                             /* ports whose own VLAN goes away move to VLAN 1, so they must be in it */
+    for (int i = 0; i < PORTS; i++) { pvid = 0; port_pvid(i, &pvid); if (pvid == id && !(one[5] >> i & 1)) vlan_join(1, i, 0); }
+    int bad = vlan_del(id); vlan_done(); return bad ? "!the switch refused to delete the VLAN" : 0;
+}
+static const char *change_mode(const u8 *u, int len) {
+    int on = number(u, len, "on", 0, 1, 10); if (on < 0) return "on must be 0 or 1";
+    return on == is_q() ? 0 : set_vlanmode(2, on) ? "!the switch refused the VLAN mode" : 0;
+}
 static int is(const u8 *p, const char *name) { while (*name) if (*p++ != (u8)*name++) return 0; return *p == '?' || *p == ' '; }
 
 __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
     const u8 *url = *(const u8 **)(conn + 0x8C), *p = url + 8; out o; int len = 0;
-    if (*(int *)(conn + 4) == 1) {
-        if (is(url, "/ui")) {
-            http_begin(conn); http_status(conn, 200); http_header(conn, "Content-Type: text/html; charset=utf-8"); http_header(conn, "Content-Encoding: gzip");
-            http_header(conn, "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-            http_send(conn, (const void *)UI_DATA, UI_SIZE); http_end(conn); return 0;
-        }
-        if (url[0] == '/' && url[1] == 'a' && url[2] == 'p' && url[3] == 'i' && url[4] == '/' && url[5] == 'v' && url[6] == '1' && url[7] == '/') {
-            while (len < 400 && url[len] > ' ') len++;
-            if (S->magic != MAGIC || S->check != ~MAGIC) new_nonce();
-            if (is(p, "hello")) { start(&o, conn, 200); ch(&o, '{'); hello(&o); ch(&o, '}'); return end(&o); }
-            int ok = authorized(url, len);
-            start(&o, conn, 200);
-            if (!ok) { str(&o, "{\"error\":\"unauthorized\","); hello(&o); ch(&o, '}'); }
-            else if (is(p, "system")) system_info(&o);
+    int method = *(int *)(conn + 4);                               /* 1 GET, 2 POST */
+    if (method == 1 && is(url, "/ui")) {
+        http_begin(conn); http_status(conn, 200); http_header(conn, "Content-Type: text/html; charset=utf-8"); http_header(conn, "Content-Encoding: gzip");
+        http_header(conn, "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+        http_send(conn, (const void *)UI_DATA, UI_SIZE); http_end(conn); return 0;
+    }
+    if ((method == 1 || method == 2) && url[0] == '/' && url[1] == 'a' && url[2] == 'p' && url[3] == 'i' && url[4] == '/' && url[5] == 'v' && url[6] == '1' && url[7] == '/') {
+        while (len < 400 && url[len] > ' ') len++;
+        if (READY != MAGIC) { S->pending = 0; new_nonce(); READY = MAGIC; }
+        if (method == 1 && is(p, "hello")) { start(&o, conn, 200); ch(&o, '{'); hello(&o); ch(&o, '}'); return end(&o); }
+        int ok = authorized(url, len, method == 2);
+        start(&o, conn, 200);
+        if (!ok) { str(&o, "{\"error\":\"unauthorized\","); hello(&o); ch(&o, '}'); return end(&o); }
+        if (method == 1) {
+            if (is(p, "system")) system_info(&o);
             else if (is(p, "ports")) ports(&o);
             else if (is(p, "vlans")) vlans(&o);
             else if (is(p, "macs") && p[4] == '?' && p[5] == 'p' && p[6] == '=' && p[7] >= '0' && p[7] <= '8' && p[8] == '&') macs(&o, p[7] - '0');
             else str(&o, "{\"error\":\"not found\"}");
             return end(&o);
         }
+        const char *err = 0; const u8 *q = p; int n = url + len - 67 - p, undo = number(q, n, "undo", 5, 600, 10);
+        if (undo == -2) err = "undo must be 5 to 600 seconds";
+        else if (COUNTDOWN > 0 && !S->pending) err = "the switch is about to restart";
+        else if (is(p, "save")) { COUNTDOWN = 0; S->pending = 0; save_config(); }
+        else if (is(p, "restart")) { S->pending = 1; COUNTDOWN = 2; }
+        else {
+            const char *(*f)(const u8 *, int) = is(p, "port") ? change_port : is(p, "pvid") ? change_pvid : is(p, "vlan") ? change_vlan : is(p, "vlan/delete") ? delete_vlan : is(p, "vlan/mode") ? change_mode : 0;
+            /* Arm first: if a change cuts the caller off, the restart brings the saved settings back. */
+            if (!f) err = "not found";
+            else { int was = pending(); S->pending = 1; COUNTDOWN = undo > 0 ? undo : 60; err = f(q, n); if (err && *err != '!' && !was) { COUNTDOWN = 0; S->pending = 0; } }
+        }
+        if (err && *err == '!') err++;                             /* refused halfway: part of the change may be active, so the undo timer keeps running */
+        if (err) { str(&o, "{\"error\":"); quoted(&o, err, 120); num(&o, ",\"undoIn\":", pending()); } else num(&o, "{\"ok\":1,\"undoIn\":", pending());
+        ch(&o, '}'); return end(&o);
     }
     return stock_gate(conn);
 }

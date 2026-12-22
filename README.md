@@ -47,7 +47,7 @@ every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing po
 
 ## Build 3: API and web manager (emulator only so far)
 
-`tools/build3.py` adds a signed read-only JSON API ([docs/API.md](docs/API.md)) and a new web manager at `/ui`
+`tools/build3.py` adds a signed JSON API with automatic undo ([docs/API.md](docs/API.md)) and a new web manager at `/ui`
 (`web/index.html`, which also works opened from disk) to build 2. The stock pages stay. It creates `api.key` on first use.
 
     EMU_ARGS="--link 104d" tools/emu.sh build/build3.bin    # then open http://127.0.0.1:8027/ui

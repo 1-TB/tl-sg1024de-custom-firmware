@@ -15,6 +15,18 @@ ok("rates shown", /[KM]bps/.test(await p.textContent("#ports tr:first-child td:n
 await p.screenshot({ path: out + "/light.png", fullPage: true });
 await p.click(".jack >> nth=2"); ok("port filter", await p.locator("#ports tr").count() === 1 && (await p.textContent("#ptitle")) === "Port 3"); await p.click("#all");
 await p.fill("#find", "11:22"); ok("MAC filter", await p.locator("#macs tr").count() === 1); await p.fill("#find", "");
+// editing
+p.on("dialog", d => d.accept()); const row = id => p.locator("#vlans tr", { has: p.locator(`td:first-child:text-is("${id}")`) }).first(), idle = () => p.waitForFunction(() => !document.querySelector("#save").disabled && !document.querySelector("#pform .go").disabled);
+await p.click(".jack >> nth=4"); await p.selectOption("#pspeed", "100full"); ok("flow control locked at fixed speed", await p.isDisabled("#pflow")); await p.uncheck("#pon"); await p.click("#pform .go");
+await p.waitForSelector("#pending:not([hidden])"); await p.waitForFunction(() => /Disabled/.test(document.querySelector("#ports tr").textContent)); await idle(); ok("port change applied, undo timer shown", /in \d+ s unless/.test(await p.textContent("#pendtext")));
+await p.click("#all"); await p.screenshot({ path: out + "/pending.png", fullPage: true });
+await p.click("#vmode"); await p.waitForSelector("#vadd:not([hidden])"); await idle(); ok("VLANs turned on", true); await p.click("#vadd"); await p.fill("#vid", "30"); await p.fill("#vname", "cams"); for (const i of [6, 7]) await p.click(`#cells button >> nth=${i}`); for (let k = 0; k < 2; k++) await p.click("#cells button >> nth=0"); await p.screenshot({ path: out + "/edit.png", fullPage: true });
+await p.click("#vform .go"); await p.waitForSelector("#vform", { state: "hidden" }); await idle(); ok("VLAN added, ports moved out of VLAN 1", /30cams7-81/.test(await row(30).textContent()) && /1-6, 9-24/.test(await row(1).textContent()), await p.textContent("#vlans"));
+ok("port VLAN follows", (await p.locator("#ports tr >> nth=6").locator("td").nth(7).textContent()) === "30"); await row(30).getByText("Edit").click(); for (let k = 0; k < 2; k++) await p.click("#cells button >> nth=6"); await p.click("#vform .go"); await p.waitForSelector("#vform", { state: "hidden" }); await idle();
+ok("removed port goes back to VLAN 1", /30cams81/.test(await row(30).textContent()) && /1-7, 9-24/.test(await row(1).textContent()) && (await p.locator("#ports tr >> nth=6").locator("td").nth(7).textContent()) === "1", await p.textContent("#vlans"));
+await row(1).getByText("Edit").click(); for (let k = 0; k < 2; k++) await p.click("#cells button >> nth=1"); await p.click("#vform .go"); ok("stranding a port is refused", /Make it untagged/.test(await p.textContent("#verr"))); await p.click("#vcancel");
+await row(30).getByText("Delete").click(); await p.waitForFunction(() => !/cams/.test(document.querySelector("#vlans").textContent)); await idle(); ok("VLAN deleted", /1-24/.test(await row(1).textContent()));
+await p.click("#save"); await p.waitForSelector("#pending", { state: "hidden" }); ok("saved, timer gone", true);
 ok("key never in a URL", !urls.some(u => u.includes(key))); await p.reload(); await p.waitForSelector("#app:not([hidden])"); ok("stays connected after reload", true);
 await p.click("#out"); ok("forget key", await p.isVisible("#login") && await p.evaluate(() => !sessionStorage.length && !localStorage.length)); await p.context().close();
 p = await page({ viewport: { width: 390, height: 800 }, colorScheme: "dark" }); await p.goto("file://" + homedir() + "/Projects/tplink-sg1024de-firmware/web/index.html");
