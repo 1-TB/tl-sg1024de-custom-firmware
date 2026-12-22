@@ -1,4 +1,4 @@
-"""Updates over the network against a running emulator. usage: SWITCH_URL=http://127.0.0.1:PORT test_update.py good|crash|unconfirmed"""
+"""Updates over the network against a running emulator. usage: SWITCH_URL=http://127.0.0.1:PORT test_update.py good|crash|unconfirmed|record"""
 import hashlib, os, pathlib, sys, time
 import make_update as mu, update as up
 from api import Api
@@ -15,6 +15,13 @@ def until(f, s):
         except (OSError, ValueError): pass
         time.sleep(0.4)
     return {}
+if sys.argv[1] == 'record':                      # runs build4-crash.bin
+    import crash
+    a.get('update'); old = a.nonce
+    try: a.post('crash/now')
+    except (OSError, ValueError): pass
+    r = until(lambda r: a.nonce != old, 25); t = crash.explain(a.get('crash')); check('confirmed version restarts after a crash and stays', r.get('state') == 'confirmed' and r.get('build') == 4, r)
+    check('crash record: ' + ','.join(t.split(',')[:2]), t.startswith('break, last call from bfcd') and 'API step 1' in t and 'stack: bf' in t, t); sys.exit(bad > 0)
 three = img('build3.bin'); r = a.get('update'); check('starts confirmed, with itself as known-good', r['state'] == 'confirmed' and r['image'] == r['knownGood'] == crc(three), r)
 if sys.argv[1] == 'good':
     four = img('build4.bin'); d = b'x' * 256; h = hashlib.sha256(d).hexdigest()

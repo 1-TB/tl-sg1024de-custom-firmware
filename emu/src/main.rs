@@ -38,7 +38,7 @@ fn main() {
             if cpu.pc != last_pc.wrapping_add(4) { hist_pc[hp % 24] = (last_pc, cpu.pc); hp += 1 }
             if until == Some(cpu.pc) { cpu.fault = Some("reached".into()); break }
             if !bus.executable(cpu.pc) { cpu.fault = Some("executing unmapped memory".into()); break }
-            if cpu.pc == 0xBFC2_E9A4 { bus.ram[0x1F800..0x20000].fill(0xA5) }       // firmware entry: the bootloader's stack is abandoned here
+            if cpu.pc == 0xBFC2_E9A4 && resets == 1 { bus.ram[0x1F800..0x20000].fill(0xA5) }       // firmware entry: the bootloader's stack is abandoned here
             last_pc = cpu.pc;
             cpu.step(&mut bus); if cpu.fault.is_some() { break }
         }
@@ -50,9 +50,9 @@ fn main() {
             if f.len() > 16 && f[12..14] == [0x81, 0x00] { f.drain(12..16); if f.len() < 60 { f.resize(60, 0) } }      // the host is on an untagged port
             if verbose { eprintln!("tx {} {:02x?}", f.len(), &f[..f.len().min(42)]) } if let Some(n) = &mut link { n.send(&f); } }
         if realtime && cpu.insns % 100_000 < 64 { let due = std::time::Duration::from_micros(cpu.insns / bus::INSN_PER_US); if let Some(d) = due.checked_sub(t0.elapsed()) { if d.as_micros() > 500 { std::thread::sleep(d) } } }
-        if cut > 0 && bus.flash.ops() >= cut { cut = 0; eprintln!("[power cut after {} flash operations]", bus.flash.ops()); bus.reset = true }
+        if cut > 0 && bus.flash.ops() >= cut { cut = 0; bus.ram.fill(0); eprintln!("[power cut after {} flash operations]", bus.flash.ops()); bus.reset = true }
         if bus.reset { eprintln!("[reset {} at {} ms, {} flash operations]", resets, cpu.insns / bus::INSN_PER_US / 1000, bus.flash.ops()); resets += 1; if resets > 20 { cpu.fault = Some("reset loop".into()); break }
-            let mut n = bus::Bus::new(std::mem::take(&mut bus.flash.data)); (n.flash.erases, n.flash.programs, n.trace, n.now) = (bus.flash.erases, bus.flash.programs, bus.trace, bus.now); n.flash.log = std::mem::take(&mut bus.flash.log); n.flash.keep = bus.flash.keep; n.uart = std::mem::take(&mut bus.uart); bus = n; inject(&mut bus); if let Some(l) = links { bus.st.link = l }
+            let mut n = bus::Bus::new(std::mem::take(&mut bus.flash.data)); (n.flash.erases, n.flash.programs, n.trace, n.now) = (bus.flash.erases, bus.flash.programs, bus.trace, bus.now); n.flash.log = std::mem::take(&mut bus.flash.log); n.flash.keep = bus.flash.keep; n.uart = std::mem::take(&mut bus.uart); n.ram = std::mem::take(&mut bus.ram);   /* a chip reset keeps RAM, a power cut cleared it above */ bus = n; inject(&mut bus); if let Some(l) = links { bus.st.link = l }
             let i = cpu.insns; cpu = cpu::Cpu::new(); cpu.insns = i; last_pc = 0; continue }
         cpu.check_compare(before); bus.tick(cpu.insns); let l = bus.irq_lines(); cpu.poll_irq(l);
         if cpu.insns % 20_000_000 < 64 { if let Some((r, st)) = bus.stats.iter_mut().filter(|(r, _)| **r >> 16 != 0x1800).max_by_key(|x| x.1.r - x.1.seen) {

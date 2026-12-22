@@ -1,5 +1,5 @@
 ENTRY(api_gate)
-EXTERN(trial_tick save_hook)
+EXTERN(trial_tick save_hook crash_entry)
 SECTIONS {
   . = 0xBFCDA100;
   .code : { *(.text.entry) *(.text*) *(.rodata*) }

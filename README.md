@@ -45,7 +45,7 @@ not recovered: keep new code out of the startup path.
 It copies the header first, so **losing power during that copy also leaves a dead switch** (about a minute after
 every upload; reproduced in the emulator, `cut-during-copy-is-fatal`). Losing power during the upload is harmless.
 
-## Build 3: API and web manager (on the real switch since 2026-12-22; changes and updates tested only in the emulator)
+## Build 3: API and web manager (on the real switch since 2026-12-22; API updates work there too; turning on VLANs from the web manager restarted build 3, cause still open)
 
 `tools/build3.py` adds a signed JSON API with automatic undo ([docs/API.md](docs/API.md)) and a new web manager at `/ui`
 (`web/index.html`, which also works opened from disk) to build 2. The stock pages stay. It creates `api.key` on first use.

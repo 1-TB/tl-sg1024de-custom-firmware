@@ -52,6 +52,18 @@ __asm__(".section .text\n.set push\n.set noreorder\n.set noat\n.globl save_hook\
     "1: addiu $sp, $sp, -0x28\nj 0xBFC4F1B0\nsw $ra, 0x24($sp)\n.size save_hook, .-save_hook\n.set pop\n");
 _Static_assert(__builtin_offsetof(struct state, pending) == 0x70, "save_hook reads 0xBF01FA70");
 
+/* A crash ends here (vectors in build3.py): save what happened in RAM that survives the restart, then restart like loader.c. */
+#define CRASH ((volatile u32 *)0xBF01FB00)      /* magic, epc, cause, badvaddr, status, step, 16 registers, words saved, then up to 48 words of the stack. Web requests run inside the network interrupt, where the CPU keeps the old epc; then ra and the stack tell the place */
+#define STEP CRASH[80]                           /* which API change is running, for restarts that leave no crash record */
+__asm__(".section .text\n.set push\n.set noreorder\n.set noat\n.globl crash_entry\n.type crash_entry,@function\ncrash_entry:\n"
+    "lui $k1, 0xBF02\nsw $1, -1256($k1)\nsw $2, -1252($k1)\nsw $3, -1248($k1)\nsw $4, -1244($k1)\nsw $5, -1240($k1)\nsw $6, -1236($k1)\nsw $7, -1232($k1)\nsw $8, -1228($k1)\nsw $9, -1224($k1)\nsw $25, -1220($k1)\nsw $16, -1216($k1)\nsw $17, -1212($k1)\nsw $18, -1208($k1)\nsw $19, -1204($k1)\nsw $29, -1200($k1)\nsw $31, -1196($k1)\n"
+    "mfc0 $k0, $14\nsw $k0, -1276($k1)\nmfc0 $k0, $13\nsw $k0, -1272($k1)\nmfc0 $k0, $8\nsw $k0, -1268($k1)\nmfc0 $k0, $12\nsw $k0, -1264($k1)\n"
+    "li $t0, 0x43525348\nsw $t0, -1280($k1)\nsw $zero, -1192($k1)\n"                    /* CRSH */
+    "lui $t0, 0xBF02\naddiu $t0, $t0, -8192\nsubu $t1, $sp, $t0\nsrl $t1, $t1, 13\nbnez $t1, 2f\nandi $t1, $sp, 3\nbnez $t1, 2f\n"
+    "move $t0, $sp\naddiu $t1, $k1, -1188\naddiu $a0, $t1, 192\n1: lw $a1, 0($t0)\nsw $a1, 0($t1)\naddiu $t1, $t1, 4\nbne $t1, $a0, 1b\naddiu $t0, $t0, 4\nli $a0, 48\nsw $a0, -1192($k1)\n"
+    "2: lui $k1, 0xB800\nlui $t1, 0x400\nlw $k0, 0x3500($k1)\nins $k0, $zero, 26, 1\nsw $k0, 0x3500($k1)\nlw $k0, 0x3508($k1)\nor $k0, $k0, $t1\nsw $k0, 0x3508($k1)\n"
+    "lw $k0, 0x350C($k1)\nins $k0, $zero, 26, 1\nsw $k0, 0x350C($k1)\nlui $k1, 0xBB00\nli $k0, 0xFFFF\nsw $k0, 0x3C($k1)\n3: b 3b\nnop\n.size crash_entry, .-crash_entry\n.set pop\n");
+
 /* Setters. They change the running switch and the settings in RAM. */
 #define save_config  FN(0xBFC4F1A8, int, void)
 #define set_enabled  FN(0xBFC56BB4, int, int, int)
@@ -335,6 +347,9 @@ static const char *update_rollback(void) {                        /* the bootloa
     u32 z = 0; if (!spare_ok(flash_crc)) return "no known-good version in the spare slot";
     flash_write(&z, F(4), 4); S->pending = 0; COUNTDOWN = 2; return 0;
 }
+static void crash_info(out *o) {                                  /* the last crash since power-on, raw words (a rollback overwrites them); tools/crash.py explains them */
+    str(o, "{\"step\":"); dec(o, 0, STEP); str(o, ",\"crash\":\""); if (CRASH[0] == 0x43525348) for (int i = 0; i < 23 + (int)(CRASH[22] <= 48 ? CRASH[22] : 0); i++) hex(o, CRASH[i], 8); str(o, "\"}");
+}
 static int is(const u8 *p, const char *name) { while (*name) if (*p++ != (u8)*name++) return 0; return *p == '?' || *p == ' '; }
 
 __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
@@ -358,6 +373,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
             else if (is(p, "vlans")) vlans(&o);
             else if (is(p, "macs") && p[4] == '?' && p[5] == 'p' && p[6] == '=' && p[7] >= '0' && p[7] <= '8' && p[8] == '&') macs(&o, p[7] - '0');
             else if (is(p, "update")) update_info(&o);
+            else if (is(p, "crash")) crash_info(&o);
             else if (is(p, "update/blocks")) { int g = number(p, url + len - 67 - p, "page", 0, 13, 10); if (g < 0) str(&o, "{\"error\":\"page must be 0 to 13\"}"); else update_blocks(&o, g); }
             else str(&o, "{\"error\":\"not found\"}");
             return end(&o);
@@ -366,6 +382,9 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         if (undo == -2) err = "undo must be 5 to 600 seconds";
         else if (COUNTDOWN > 0 && !S->pending) err = "the switch is about to restart";
         else if (is(p, "save")) { COUNTDOWN = 0; S->pending = 0; save_config(); }
+#ifdef TEST_CRASH
+        else if (is(p, "crash/now")) { STEP = 1; __asm__ volatile("break"); }
+#endif
         else if (is(p, "update/data")) err = update_data(q, n, *(const u8 **)(conn + 0x98));
         else if (is(p, "update/apply")) err = update_apply();
         else if (is(p, "update/confirm")) { if (ON_TRIAL(ST)) header_mark(NOT_KEPT); else err = "no version is on trial"; }
@@ -376,11 +395,11 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
             const char *(*f)(const u8 *, int) = is(p, "port") ? change_port : is(p, "pvid") ? change_pvid : is(p, "vlan") ? change_vlan : is(p, "vlan/delete") ? delete_vlan : is(p, "vlan/mode") ? change_mode : 0;
             /* Arm first: if a change cuts the caller off, the restart brings the saved settings back. */
             if (!f) err = "not found";
-            else { int was = pending(); S->pending = 1; COUNTDOWN = undo > 0 ? undo : 60; err = f(q, n); if (err && *err != '!' && !was) { COUNTDOWN = 0; S->pending = 0; } }
+            else { int was = pending(); S->pending = 1; COUNTDOWN = undo > 0 ? undo : 60; STEP = 1; err = f(q, n); STEP = 2; if (err && *err != '!' && !was) { COUNTDOWN = 0; S->pending = 0; } }
         }
         if (err && *err == '!') err++;                             /* refused halfway: part of the change may be active, so the undo timer keeps running */
         if (err) { str(&o, "{\"error\":"); quoted(&o, err, 120); num(&o, ",\"undoIn\":", pending()); } else num(&o, "{\"ok\":1,\"undoIn\":", pending());
-        ch(&o, '}'); return end(&o);
+        ch(&o, '}'); int done = end(&o); STEP = 3; return done;
     }
     return stock_gate(conn);
 }

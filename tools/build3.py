@@ -10,6 +10,7 @@ GATE_LUI, GATE_LOW = 0xBFC37E30, 0xBFC37E38      # lui/addiu a2: the request han
 LOADER, STARTUP = 0xBFC08720, 0xBFC08410         # the loader takes the place of the start-up data, which moves to DATA
 DATA, DATA_LEN, DATA_REFS = 0xBFCFC000, 0x25F0, (0xBFC0865C, 0xBFC08664)      # initial values of variables, copied to RAM once at startup (lui/addiu pairs: start, end)
 KEY = 0xBFCFEE00                                 # API key: a block that updates never contain
+VECTORS = 0xBFCE3C00
 UI_END = 0xBFC08000 + 0xDC000                    # then the update area, 24 blocks that must stay blank
 SAVE = 0xBFC4F1A8                                # sal_flash_cfg_save: writes the configuration to flash
 
@@ -44,16 +45,18 @@ DONE = 0x4C4F4144                                # last word of the first block
 # make the header invalid with the bootloader's own write routine and restart, so it copies again. Only a cut within these first bytes stays fatal.
 ENTRY = words(0x3C08B401, 0x8D088FFC, 0x3C090000 | DONE >> 16, 0x35290000 | DONE & 0xFFFF, 0x15090003, 0, 0x08000000 | (LOADER & 0x0FFFFFFF) >> 2, 0,
     0x27BDFFE0, 0xAFA00010, 0x27A40010, 0x3C05B400, 0x34A58004, 0x3C19BF00, 0x37392738, 0x0320F809, 0x24060004, 0x3C08BB00, 0x3409FFFF, 0xAD09003C, 0x1000FFFF, 0)
-GPIO = lambda r, op: (0x8F7A0000 | r, op, 0xAF7A0000 | r)
-CRASH = words(0x401A6800, 0x335A007C, 0x17400005, 0x3C1BBF02, 0x277B89D0, 0x03600008, 0, 0,      # exception: an interrupt goes to the stock handler, anything else is a crash and restarts like loader.c
-    0x3C1BB800, 0x3C010400, *GPIO(0x3500, 0x7C1AD684), *GPIO(0x3508, 0x0341D025), *GPIO(0x350C, 0x7C1AD684), 0x3C1BBB00, 0x341AFFFF, 0xAF7A003C, 0x1000FFFF, 0)
+def vectors(old, crash):                         # exception vectors: startup copies this 1 KB to the start of RAM
+    to = lambda: words(0x3C1B0000 | (crash + 0x8000) >> 16, 0x277B0000 | crash & 0xFFFF, 0x03600008, 0)                      # lui/addiu k1; jr k1; nop
+    v = bytearray(old); v[0:16] = to(); v[0x100:0x110] = to()                                                                 # TLB refill, cache error
+    v[0x180:0x1C0] = words(0x401A6800, 0x335A007C, 0x17400005, 0x3C1BBF02, 0x277B89D0, 0x03600008, 0, 0) + to() + bytes(16)     # interrupts go to the stock handler, the rest is a crash
+    return bytes(v)
 
 def build(stock, number=3, extra=''):
     d = bytearray(build2.build(stock)); two = bytes(d)
     ui = gzip.compress((ROOT / 'web/index.html').read_bytes(), 9, mtime=0); 
     (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')
     blob, text, sym = compile_c('api', CODE); ldr, ltext, _ = compile_c('loader', 0xBF010000); ldr += bytes(-len(ldr) % 4)
-    assert CODE + len(blob) <= UI and UI + len(ui) <= UI_END, (len(blob), len(ui))
+    assert CODE + len(blob) <= UI and UI + len(ui) <= VECTORS, (len(blob), len(ui))
     md = Cs(CS_ARCH_MIPS, CS_MODE_MIPS32 | CS_MODE_BIG_ENDIAN); md.skipdata = True
     known = {i.mnemonic for i in md.disasm(stock[0x2D10:0x4C000], BASE + 0x2D10)}; ours = list(md.disasm(blob[:text], CODE)) + list(md.disasm(ldr[:ltext], 0xBF010000)); assert len(ours) == (text + ltext) // 4
     ours = [i for i in ours if i.bytes != b'\x04\x17\x00\x01']       # trap words the linker puts between functions, never reached
@@ -72,16 +75,16 @@ def build(stock, number=3, extra=''):
     at = LOADER - BASE; data = bytes(d[at:at + DATA_LEN]); put(DATA, data); stub = loader_stub(len(ldr)); assert len(stub) == 60
     new = stub + ldr; assert at + len(new) <= 0x1000, len(ldr)
     put(LOADER, new.ljust(DATA_LEN, b'\xff'), data); assert at + len(new) <= 0xFFC
-    for ref, old, to in ((DATA_REFS[0], 0xBFC08720, DATA), (DATA_REFS[1], 0xBFC08720 + DATA_LEN, DATA + DATA_LEN)):
+    put(VECTORS, vectors(bytes(d[0x10:0x410]), sym['crash_entry']))
+    for ref, old, to in ((DATA_REFS[0], 0xBFC08720, DATA), (DATA_REFS[1], 0xBFC08720 + DATA_LEN, DATA + DATA_LEN), (0xBFC08628, 0xBFC08010, VECTORS), (0xBFC08630, 0xBFC08410, VECTORS + 0x400)):
         (h0, l0), (h1, l1) = hi_lo(old), hi_lo(to); lui, add = struct.unpack_from('>2I', d, ref - BASE); assert lui & 0xFFFF == h0 and add & 0xFFFF == l0
         put(ref, words(lui & 0xFFFF0000 | h1, add & 0xFFFF0000 | l1), words(lui, add))
     put(BASE + 0x10, ENTRY, bytes(d[0x10:0x10 + len(ENTRY)])); put(BASE + 0xFFC, words(DONE)); assert len(ENTRY) <= 0x180     # start; replaces unused exception entries
-    put(BASE + 0x190, CRASH, bytes(d[0x190:0x190 + len(CRASH)])); assert len(CRASH) <= 0x80
     put(BASE + 4, words(0xFF0), bytes(d[4:8]))
     assert set(d[UI_END - BASE:DATA - BASE]) == {0xFF}, 'the update area must be blank'
     struct.pack_into('>I', d, 0, zlib.crc32(d[build2.CRC_START:build2.CRC_END]))
     assert all(any(i in r for r in allowed) for i in range(len(d)) if d[i] != two[i]) and len(d) == len(two)
-    print(f'api: code {text} + data {len(blob) - text} bytes; web manager {len(ui)} bytes compressed, {UI_END - UI - len(ui)} free; loader {len(new)} of {0x1000 - at} bytes'); return bytes(d)
+    print(f'api: code {text} + data {len(blob) - text} bytes; web manager {len(ui)} bytes compressed, {VECTORS - UI - len(ui)} free; loader {len(new)} of {0x1000 - at} bytes'); return bytes(d)
 
 if __name__ == '__main__':
     num = int(sys.argv[1]) if len(sys.argv) > 1 else 3; test = {'crash': '#define TEST_CRASH\n', 'short': '#define TRIAL_SECONDS 12\n', '': ''}; kind = (sys.argv + ['', ''])[2] if len(sys.argv) > 2 else ''     # test images for the emulator

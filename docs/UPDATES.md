@@ -1,7 +1,7 @@
 # Updates that cannot kill the switch (build 3 and up)
 
 Checked in the emulator with the real bootloader. Build 3 was installed on a real switch through TP-Link's page on 2026-12-22 (about 66 s offline).
-The API updater, trial start and rollback have not run there yet.
+Build 4 followed the same day through the API updater, with a trial start and confirmation (36 s offline). A rollback has not run there yet.
 
 **The problem.** TP-Link's bootloader starts whatever has a valid header, and restores the spare slot by copying it byte by
 byte, header first. A power cut during that copy (about a million one-byte writes) leaves a dead switch. A new version that crashes is never undone.
@@ -14,7 +14,7 @@ byte, header first. A power cut during that copy (about a million one-byte write
   a power cut while the bootloader writes 90 specific bytes (offsets 6 to 95). A normal update never gets there.
 - A new version gets one trial start. Any restart before `update/confirm` (crash, power cut, or 10 minutes without
   confirmation) brings back the known-good version from the spare slot. A version that hangs without crashing needs a power cycle.
-- A crash restarts the switch. The stock firmware hangs instead.
+- A crash restarts the switch. The stock firmware hangs instead. From build 4 on, `tools/crash.py` shows what crashed (kept in RAM until power-off or a rollback).
 
 **An update** sends only the changed 4 KB blocks, 23 at most, into a blank area of the running image. The loader checks them,
 invalidates the header, writes the blocks, checks the CRC of the whole image and writes the new header last.
