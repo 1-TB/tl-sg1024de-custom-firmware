@@ -5,15 +5,15 @@ use std::collections::BTreeMap;
 pub struct SwitchState {
     pub tables: BTreeMap<(u8, u32, u32), Vec<u32>>,  // (group, table type, index) -> words
     pub phy: BTreeMap<(u32, u32, u32), u16>,         // (port, page, register)
-    pub phy_id: u16, pub link: u32,                  // bit n: port n has a 1 Gb/s full duplex link
+    pub phy_id: u16, pub down: u32 /* ports with the hardware switched off */, pub link: u32,                  // bit n: port n has a 1 Gb/s full duplex link
     
     pub phy_log: BTreeMap<(u32, u32), u64>,          // (page, register) -> reads
 }
-impl SwitchState { pub fn new() -> Self { SwitchState { tables: BTreeMap::new(), phy: BTreeMap::new(), phy_id: 0xC983, link: 1, phy_log: BTreeMap::new() } } }
+impl SwitchState { pub fn new() -> Self { SwitchState { tables: BTreeMap::new(), phy: BTreeMap::new(), phy_id: 0xC983, down: 0, link: 1, phy_log: BTreeMap::new() } } }
 
 fn phy_read(s: &mut SwitchState, port: u32, page: u32, reg: u32) -> u16 {
     *s.phy_log.entry((page, reg)).or_default() += 1;
-    let up = port < 24 && s.link >> port & 1 == 1;
+    let up = port < 24 && (s.link & !s.down) >> port & 1 == 1;
     match (page, reg) {
         (_, 2) if port < 24 => 0x001C, (_, 3) if port < 24 => s.phy_id,
         (0, 0) => *s.phy.get(&(port, 0, 0)).unwrap_or(&0x1140) & !0x8200,       // reset and restart bits clear themselves
@@ -33,15 +33,16 @@ pub fn read(b: &mut Bus, r: u32) -> u32 {
     match r {
         0x0FC0 => v | 0x100,                                    // PLL ready
         0x00D4 => 0x8382_0000 | v & 0xFFFF,                     // model: RTL8382
-        0xA188 | 0xA18C => b.st.link,                           // MAC link status (latched copy at A18C)
-        0xA190 | 0xA194 => { let base = (r - 0xA190) / 4 * 16; (0..16).filter(|i| b.st.link >> (base + i) & 1 == 1).fold(0, |a, i| a | 2 << (2 * i)) } // speed: 2 = 1000M
-        0xA198 | 0xA19C => b.st.link,                           // duplex
+        0xA188 | 0xA18C => b.st.link & !b.st.down,                           // MAC link status (latched copy at A18C)
+        0xA190 | 0xA194 => { let base = (r - 0xA190) / 4 * 16; (0..16).filter(|i| (b.st.link & !b.st.down) >> (base + i) & 1 == 1).fold(0, |a, i| a | 2 << (2 * i)) } // speed: 2 = 1000M
+        0xA198 | 0xA19C => b.st.link & !b.st.down,                           // duplex
         _ => v,
     }
 }
 pub fn write(b: &mut Bus, r: u32, v: u32) {
     b.sw[r as usize / 4] = v;
     crate::nic::write(b, r, v);
+    if (0xA104..0xA104 + 4 * 28).contains(&r) { let p = 1 << ((r - 0xA104) / 4); if v >> 27 & 1 == 1 { b.st.down |= p } else { b.st.down &= !p } }
     if r == 0x003C { b.reset |= v & 1 != 0; b.sw[r as usize / 4] = 0 }           // bit 0 resets the chip, the others single blocks
     if r == 0xA1BC && v & 1 != 0 {      // PHY access: A1B8 port mask, A1BC command, A1C0 write data / read port + result
         let (reg, page) = (v >> 20 & 31, v >> 3 & 0xFFF); let page = if v >> 15 & 31 == 31 { page & 0xFFF } else { page };

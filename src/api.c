@@ -37,7 +37,7 @@ static __attribute__((noinline)) u32 reg_read(int unit, u32 reg) { u32 v = 0; re
 /* State lives in the 2 KB above the stack top, which the stock firmware never uses. The bootloader's stack reaches down to 0xBF01FDC8, so stay below that.
    READY is a counter of the TDDP protocol, which build 2 turned off. Startup zeroes it, so every boot gets a new nonce. */
 #define CLIENTS 8
-struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending; };
+struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending, cycle; };
 #define S ((volatile struct state *)0xBF01FA00)
 #define READY (*(volatile u32 *)0xBF013214)
 #define MAGIC 0x54505357u
@@ -161,7 +161,7 @@ static void counter(out *o, const char *key, u32 reg) {            /* 64-bit byt
     str(o, key); dec(o, h, l);
 }
 static void ports(out *o) {
-    num(o, "{\"undoIn\":", pending()); str(o, ",\"ports\":[");
+    num(o, "{\"undoIn\":", pending()); num(o, ",\"cycling\":", S->cycle >> 8); str(o, ",\"ports\":[");
     for (int p = 0; p < PORTS; p++) {
         u32 on = 0, l[8] = {0}, lp = 0, hp = 0; u16 pvid = 0; u8 cfg[4] = {0};
         port_enabled(p, &on); port_link(p, l); port_config(p, cfg); port_pvid(p, &pvid); logical_port(&lp, p); hw_port(lp, &hp);
@@ -347,6 +347,23 @@ static const char *change_storm(const u8 *u, int len) {
     for (int i = 0; i < PORTS; i++) if ((m >> i & 1) && storm_set(i, t, r)) return REFUSED;
     return 0;
 }
+/* Turns a port off for a few seconds. Only the hardware: the stored setting stays "on", so nothing is written to flash and any restart ends it.
+   S->cycle: port << 8 | seconds left. trial_tick turns the port on again, so it also works for the port the caller is connected to. */
+#define hw_enable    FN(0xBFC27538, int, int, int)
+static int port_power(int p, int on) { u32 lp = 0, hp = 0; logical_port(&lp, p); hw_port(lp, &hp); return hw_enable(hp, on); }
+static const char *cycle(const u8 *u, int len) {
+    int port = number(u, len, "port", 1, PORTS, 10), s = number(u, len, "seconds", 1, 60, 10); u32 on = 0;
+    if (port < 0 || s == -2) return "port must be 1 to 24 and seconds 1 to 60";
+    if (S->cycle) return "another port is restarting, try again in a few seconds";
+    port_enabled(port - 1, &on); if (!on) return "the port is turned off";
+    S->cycle = port << 8 | ((s > 0 ? s : 5) + 1);                  /* the first tick comes after 0 to 1 s */
+    port_power(port - 1, 0); return 0;
+}
+static void cycle_tick(void) {
+    u32 c = S->cycle, on = 0; if (READY != MAGIC || !c) return;
+    if ((c & 0xFF) > 1) { S->cycle = c - 1; return; }
+    S->cycle = 0; port_enabled((c >> 8) - 1, &on); if (on) port_power((c >> 8) - 1, 1);     /* unless it was turned off meanwhile */
+}
 static const char *cable(out *o, const u8 *u, int len) {           /* writes the answer itself unless it returns an error. Changes no settings. */
     int port = number(u, len, "port", 1, PORTS, 10) - 1; u32 on = 0, l[8] = {0}, w[0x30] = {0}; u8 cfg[4] = {0}, *b = (u8 *)w; static const char *const names[] = { "short", "open", "crossed", "openShort" };
     if (port < 0) return "port must be 1 to 24";
@@ -466,6 +483,7 @@ int trial_tick(void) {
 #endif
     if (ON_TRIAL(ST) && ++TICKS >= TRIAL_SECONDS) restart_now(0);
     if (NEW_WAITING == 2 && !NEW_DELAY--) { NEW_WAITING = 0; address_set(0, 0, 0); dhcp_set(1); }
+    cycle_tick();
     return FN(0xBFC3E580, int, void)();
 }
 static void update_info(out *o) {
@@ -541,7 +559,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
     }
     if ((method == 1 || method == 2) && url[0] == '/' && url[1] == 'a' && url[2] == 'p' && url[3] == 'i' && url[4] == '/' && url[5] == 'v' && url[6] == '1' && url[7] == '/') {
         while (len < 400 && url[len] > ' ') len++;
-        if (READY != MAGIC) { S->pending = 0; new_nonce(); READY = MAGIC; }
+        if (READY != MAGIC) { S->pending = 0; S->cycle = 0; new_nonce(); READY = MAGIC; }
         if (method == 1 && is(p, "hello")) { start(&o, conn, 200); ch(&o, '{'); hello(&o); ch(&o, '}'); return end(&o); }
         int ok = authorized(url, len, method == 2);
         start(&o, conn, 200);
@@ -562,6 +580,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         if (undo == -2) err = "undo must be 5 to 600 seconds";
         else if (COUNTDOWN > 0 && !S->pending) err = "the switch is about to restart";
         else if (is(p, "cable")) { err = cable(&o, q, n); if (!err) return end(&o); }
+        else if (is(p, "port/cycle")) err = cycle(q, n);
         else if (is(p, "save") && NEW_WAITING) err = "the new address is not active yet, try again in 3 seconds";
         else if (is(p, "save")) { COUNTDOWN = 0; S->pending = 0; save_config(); }
 #ifdef TEST_CRASH

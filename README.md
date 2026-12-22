@@ -108,3 +108,13 @@ cable test, in the API ([docs/API.md](docs/API.md)) and the web manager. The pag
 - Tests: `tools/test_build3.sh 1` compares with the stock pages, `2` tests the image itself. `tools/test_address.py` moves the
   address; `EMU_ALIAS` lets the emulator follow it.
 - Space: `tools/build3.py` prints what is left, `tools/sizes.py` where it goes.
+
+## Build 8: restart a port (on the switch since 2026-12-22)
+
+- "Restart port" in the web manager, `port/cycle` in the API: off for 1 to 60 s (default 5), then on again, timed by the switch.
+- It calls only the hardware half of the stock on/off function (0xBFC27538, power bit in register 0xA104 + 4 * port). The stored
+  setting stays on, so nothing is written to flash and any restart ends the cycle. The emulator now drops the link on that bit.
+- Known issue: on the real switch a 5 s cycle of a linked port was still off after 25 s while the bridge read the MAC table and a script
+  polled `ports`. The port came back afterwards. Likely cause, not proven: the stock one-second routine (0xBFC37B28) is one entry in the
+  main loop's timer table (0xBFC2E19C), and seconds are lost while requests keep the loop busy (`ports` takes about 0.9 s there). The undo
+  timer would stretch the same way. The emulator answers faster and does not show it (6.1 s). Fix idea: measure with a hardware timer.

@@ -29,6 +29,7 @@ Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on p
 | `priority` | `ports` (hex mask), `level=1..4` |
 | `limit` | `ports`, `in`, `out` in kbps, 0 = no limit. The switch rounds to steps of 64. |
 | `storm` | `ports`, `types` (1 unknown unicast + 2 multicast + 4 broadcast), `rate` in kbps, both 0 = off |
+| `port/cycle` | `port`, `seconds` (1 to 60, default 5): turns the port off and on again, so the device behind it sees its cable unplugged. The switch does it alone, so it is safe for the port you are connected through. Changes no settings and starts no timer; a restart ends it. One port at a time; `ports` shows it as `cycling`. |
 | `cable` | `port`: tests the cable, up to 3 s, interrupts the link. Answers per pair `state` and length in `cm`. Changes no settings and starts no timer. |
 | `ip` | `dhcp=1`, or `dhcp=0` with `address`, `mask`, `gateway` (0.0.0.0 = none). Takes effect after about 3 s; `save` is refused until then. Use a long `undo` and send `save` to the new address. |
 | `reset` | `erase=1`: factory settings and restart, at once and without undo. The API key stays. |
