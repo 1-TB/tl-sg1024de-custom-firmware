@@ -35,7 +35,7 @@ invalidates the header, writes the blocks, checks the CRC of the whole image and
 An installation through that page overwrites the spare slot, so that version has no older one to go back to.
 Updates are signed but not encrypted. They never contain the key; an upload through TP-Link's page does.
 
-**Layout** (offsets in the image): loader 0x720, API 0xD2100, web manager 0xD8000, update area 0xDC000 to 0xF4000 (blank),
+**Layout** (offsets in the image): loader 0x720, API 0xD2100, web manager right after it, update area 0xDC000 to 0xF4000 (blank),
 start-up data 0xF4000, API key 0xF6E00. The state is in header byte 9, see `src/update.h`.
 
 **Tests.** `tools/test_build3.sh` updates over the network, with a crashing and an unconfirmed version.

@@ -23,7 +23,7 @@ old = a.sign('system'); before = a.raw('/api/v1/hello')['nonce']; a2 = [Api(B, k
 check('12 more clients all get in', all(x.get('system') == good for x in a2)); after = a.raw('/api/v1/hello')['nonce']
 check('client table overflow renews the nonce and kills old signatures', before != after and denied(a.raw(old))); check('first client recovers', a.get('system') == good)
 login = web('/'); check('stock pages still need a login', b'logonInfo' in login and b'logonInfo' in web('/PortSettingRpm.htm') and denied(json.loads(web('/api/v1/system', b'x=1'))))
-check('web manager is served intact', gzip.decompress(web('/ui')) == (ROOT / 'web/index.html').read_bytes())
+check('web manager is served intact', gzip.decompress(web('/ui')) == ''.join(l.strip() + '\n' for l in (ROOT / 'web/index.html').read_text().splitlines() if l.strip() and not l.startswith('// ')).encode())
 pw = re.search(r"^SWITCH_PASSWORD='(.*)'$", (ROOT.parent / 'tplink-unifi-bridge/.env').read_text(), re.M)[1]
 web('/logon.cgi', urllib.parse.urlencode({'username': 'admin', 'password': pw, 'cpassword': '', 'logon': 'Login'}).encode()); check('stock login still works', b'Menu.htm' in web('/'))
 arr = lambda t, k: [int(x, 0) for x in re.search(k + r':\[([^\]]*)\]', t)[1].split(',') if x.strip()]

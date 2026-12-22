@@ -20,4 +20,4 @@ if __name__ == '__main__':
     root = pathlib.Path(__file__).resolve().parent.parent; env = root / '.env'
     host = next((l.split('=', 1)[1].strip() for l in env.read_text().splitlines() if l.startswith('SWITCH_HOST=')), '') if env.exists() else ''
     a = Api(os.environ.get('SWITCH_URL', f'http://{host}'), bytes.fromhex((root / 'api.key').read_text())); w = sys.argv[1]
-    print(json.dumps(a.macs() if w == 'macs' else a.get(w) if w in ('system', 'ports', 'vlans', 'update') else a.post(w, **dict(x.split('=', 1) for x in sys.argv[2:])), indent=1))
+    print(json.dumps(a.macs() if w == 'macs' else a.get(w) if w in ('system', 'ports', 'vlans', 'features', 'update') else a.post(w, **dict(x.split('=', 1) for x in sys.argv[2:])), indent=1))

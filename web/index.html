@@ -36,6 +36,7 @@ form.edit{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end;padding:14px
 #cells{flex-basis:100%;display:grid;grid-template:repeat(2,auto)/repeat(12,minmax(46px,1fr));grid-auto-flow:column;gap:6px;overflow-x:auto;padding:2px}#cells button{padding:7px 2px;font-variant-numeric:tabular-nums}
 .U{background:var(--sel)!important;border-color:var(--sel);color:#fff}@media(prefers-color-scheme:dark){.U{color:#0c0f11}}.T{border:2px dashed var(--sel);padding:6px 1px!important}
 #pending{position:sticky;top:0;z-index:2;background:#fff3d6;color:#3d2c00;border-bottom:1px solid #e8c56a}#pending div{max-width:1120px;margin:0 auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}#pending button{background:#fff;color:#3d2c00;border-color:#c9a03a}#pending #save{background:#3d2c00;color:#fff}
+.f input[size]{max-width:100%}#work{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:3;background:var(--case);color:#fff;border-radius:8px;padding:10px 20px;box-shadow:0 3px 14px #0006}fieldset{border:0;margin:0;padding:0;display:flex;gap:12px;align-items:center}legend{float:left;margin-right:12px}
 td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
 </style>
 <section id="login" hidden>
@@ -48,6 +49,7 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
     <button class="go">Connect</button><span class="err" role="alert" id="loginerr"></span>
   </form>
 </section>
+<div id="work" role="status" hidden>Working…</div>
 <div id="app" hidden>
 <div id="pending" role="status" hidden><div><span class="grow" id="pendtext"></span><button id="save">Keep changes</button><button id="undo">Undo and restart</button></div></div>
 <header><h1 id="name"></h1><span class="dim" id="about"></span><span class="grow"></span><span class="dim" id="status" role="status"></span><button id="out">Forget key</button></header>
@@ -56,7 +58,11 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
   <section><div class="bar"><h2 id="ptitle">Ports</h2><button id="all" hidden>Show all ports</button><span class="dim" id="phint">Select a port above to change it.</span></div>
     <form class="edit" id="pform" hidden><label class="c"><input type="checkbox" id="pon"> Port enabled</label>
       <label class="f">Speed<select id="pspeed"><option value="auto">Automatic<option value="1000">1 Gbps<option value="100full">100 Mbps, full duplex<option value="100half">100 Mbps, half duplex<option value="10full">10 Mbps, full duplex<option value="10half">10 Mbps, half duplex</select></label>
-      <label class="c"><input type="checkbox" id="pflow"> Flow control</label><button class="go">Apply</button><span class="err" role="alert" id="perr"></span></form>
+      <label class="c"><input type="checkbox" id="pflow"> Flow control</label><button class="go">Apply</button><button type="button" id="cable">Test cable</button><span class="err" role="alert" id="perr"></span><span class="dim" role="status" id="cout"></span></form>
+    <form class="edit" id="qform" hidden><label class="f">Priority<select id="qprio"><option value="1">1, lowest<option value="2">2<option value="3">3<option value="4">4, highest</select></label>
+      <label class="f">Limit in, Mbps<input id="qin" inputmode="decimal" size="8" placeholder="No limit"></label><label class="f">Limit out, Mbps<input id="qout" inputmode="decimal" size="8" placeholder="No limit"></label>
+      <label class="f">Storm limit, Mbps<input id="qstorm" inputmode="decimal" size="8" placeholder="Off"></label><fieldset><legend class="dim">Storm limit for</legend><label><input type="checkbox" id="st4"> Broadcast</label><label><input type="checkbox" id="st2"> Multicast</label><label><input type="checkbox" id="st1"> Unknown unicast</label></fieldset>
+      <button class="go">Apply</button><span class="err" role="alert" id="qerr"></span></form>
     <div class="wide"><table><thead><tr><th>Port<th>Link<th class="n">In now<th class="n">Out now<th class="n">Received<th class="n">Sent<th class="n">Dropped<th class="n">Port VLAN<th class="n">Devices</thead><tbody id="ports"></tbody></table></div></section>
   <section><div class="bar"><h2 id="dtitle">Devices</h2><span class="grow"></span><input id="find" type="search" placeholder="Filter by MAC address" aria-label="Filter by MAC address"><button id="scan">Refresh devices</button></div>
     <div class="wide"><table><thead><tr><th>MAC address<th>Port<th>VLAN<th>Type</thead><tbody id="macs"></tbody></table></div><p class="empty" id="nomacs"></p></section>
@@ -65,6 +71,13 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
       <button class="go">Apply</button><button type="button" id="vcancel">Cancel</button><span class="err" role="alert" id="verr"></span>
       <p class="dim all">Click a port to switch between not in this VLAN, <b>U</b> untagged and <b>T</b> tagged. An untagged port leaves its previous untagged VLAN. An untagged port you remove goes back to VLAN 1.</p><div id="cells"></div></form>
     <div class="wide"><table id="vtable"><thead><tr><th>ID<th>Name<th>Untagged ports<th>Tagged ports<th></thead><tbody id="vlans"></tbody></table></div><p class="err" role="alert" id="verr2" style="padding:0 16px"></p><p class="empty" id="novlans"></p></section>
+  <section><div class="bar"><h2>Switch settings</h2></div><form class="edit" id="sform"><label class="f">Name<input id="sname" maxlength="32" size="22" required></label>
+    <label class="f">Prioritize traffic by<select id="sqos"><option value="0">Port<option value="1">802.1P tag<option value="2">DSCP and 802.1P tag</select></label>
+    <label class="c"><input type="checkbox" id="sloop"> Loop prevention</label><label class="c"><input type="checkbox" id="sigmp"> IGMP snooping</label><label class="c"><input type="checkbox" id="ssup"> IGMP report suppression</label><label class="c"><input type="checkbox" id="sled"> Port LEDs</label>
+    <button class="go">Apply</button><span class="err" role="alert" id="serr"></span></form></section>
+  <section><div class="bar"><h2>Port mirroring</h2><span class="dim">Copies traffic to one port, for example to a computer running Wireshark.</span></div><form class="edit" id="mform"><label class="f">Copy to<select id="mto"><option value="0">Off</select></label>
+    <label class="f">Traffic coming in on ports<input id="min" size="18" placeholder="1-4, 7"></label><label class="f">Traffic going out on ports<input id="mout" size="18" placeholder="1-4, 7"></label><button class="go">Apply</button><span class="err" role="alert" id="merr"></span></form></section>
+  <section><div class="bar"><h2>Link groups</h2><span class="dim">Joins 2 to 4 ports into one faster link. Set up both ends as a static group before you connect the extra cables, or you create a loop.</span></div><form class="edit" id="gform"><button class="go">Apply</button><span class="err" role="alert" id="gerr"></span></form></section>
 </main></div>
 <script>
 "use strict";
@@ -89,7 +102,7 @@ function api(path,method="GET"){const run=async()=>{nonce??=(await raw("/api/v1/
   throw new BadKey("The switch rejected this API key.")};
   return queue=queue.then(run,run)}
 
-let ports=[],macs=null,vlans=null,last=null,sel=0,timer,undoAt=0,undone=0,edit=null,busy=false;
+let ports=[],macs=null,vlans=null,last=null,sel=0,timer,undoAt=0,undone=0,edit=null,busy=false,feat=null;
 const size=n=>{const u=["B","KB","MB","GB","TB","PB"];let i=0;while(n>=1000&&i<5){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
 const rate=n=>{n*=8;const u=["bps","Kbps","Mbps","Gbps"];let i=0;while(n>=1000&&i<3){n/=1000;i++}return(i&&n<100?n.toFixed(1):Math.round(n))+" "+u[i]};
 function row(cells,cls){const r=document.createElement("tr");if(cls)r.className=cls;for(const[t,c]of cells){const d=document.createElement("td");d.textContent=t;if(c)d.className=c;r.append(d)}return r}
@@ -100,7 +113,7 @@ function draw(){
   if(!jacks.children.length)ports.forEach(p=>{const b=document.createElement("button");b.append(document.createElement("i"),String(p.port));b.onclick=()=>{sel=sel===p.port?0:p.port;fillPort();draw()};jacks.append(b)});
   ports.forEach((p,i)=>{const b=jacks.children[i];b.className="jack"+(p.link?" up":"")+(p.link&&p.speed<1000?" slow":"")+(p.enabled?"":" off");b.setAttribute("aria-pressed",sel===p.port);b.setAttribute("aria-label",`Port ${p.port}, ${link(p)}`)});
   $("total").textContent=`${ports.filter(p=>p.link).length} of ${ports.length} ports linked`;
-  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;$("phint").hidden=!!sel;$("pform").hidden=!sel;
+  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;$("phint").hidden=!!sel;$("pform").hidden=$("qform").hidden=!sel;
   $("ports").replaceChildren(...ports.filter(p=>!sel||p.port===sel).map(p=>row([[p.port],[link(p)],[p.inRate==null?"–":rate(p.inRate),"n"],[p.outRate==null?"–":rate(p.outRate),"n"],[size(p.rxBytes),"n"],[size(p.txBytes),"n"],[(p.rxDiscards+p.txDiscards).toLocaleString(),"n"],[p.pvid||"–","n"],[macs?macs.filter(m=>on(m,p)).length:"–","n"]])));
   const q=$("find").value.toLowerCase().replace(/[^0-9a-f]/g,""),port=m=>ports.find(p=>on(m,p))?.port,list=(macs||[]).filter(m=>(!sel||port(m)===sel)&&m.mac.replaceAll(":","").includes(q)).sort((a,b)=>(port(a)||99)-(port(b)||99)||a.mac.localeCompare(b.mac));
   $("dtitle").textContent=sel?`Devices on port ${sel}`:"Devices";
@@ -112,7 +125,7 @@ function draw(){
 async function poll(){clearTimeout(timer);if(busy)return;
   try{const r=await api("ports"),t=performance.now();
     for(const p of r.ports){const o=last?.ports.find(x=>x.port===p.port),s=last&&(t-last.t)/1000;if(o&&s>0&&p.rxBytes>=o.rxBytes&&p.txBytes>=o.txBytes){p.inRate=(p.rxBytes-o.rxBytes)/s;p.outRate=(p.txBytes-o.txBytes)/s}}
-    ports=r.ports;last={ports,t};setUndo(r.undoIn);$("status").textContent="";if(undone&&!r.undoIn&&undone<Date.now())vlans=await api("vlans");undone=undoAt;draw()}
+    ports=r.ports;last={ports,t};setUndo(r.undoIn);$("status").textContent="";if(undone&&!r.undoIn&&undone<Date.now()){vlans=await api("vlans");await readFeat()}undone=undoAt;draw()}
   catch(e){if(e instanceof BadKey)return login(e.message);$("status").textContent="Switch not responding. Retrying…"}
   if(key)timer=setTimeout(poll,document.hidden?30000:5000)}
 // Changes. The switch applies them at once but restarts with its saved settings unless "save" follows in time.
@@ -120,12 +133,33 @@ const UNDO=90;
 function setUndo(s){undoAt=s?Date.now()+s*1000:0;tick()}
 function tick(){const s=Math.max(0,Math.ceil((undoAt-Date.now())/1000));$("pending").hidden=!undoAt;if(undoAt)$("pendtext").textContent=s?`Changes are active but not saved. The switch restarts and undoes them in ${s} s unless you keep them.`:"The switch is restarting with its saved settings. This takes about a minute."}
 setInterval(()=>{if(undoAt)tick()},500);
-async function change(calls,errbox){if(busy)return false;busy=true;clearTimeout(timer);errbox.textContent="";let ok=true;document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=true);
+function work(t){$("work").hidden=!t;$("work").textContent=t}
+async function change(calls,errbox){if(busy)return false;busy=true;clearTimeout(timer);work("Working…");errbox.textContent="";let ok=true;document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=true);
   try{for(const c of calls){const r=await api(c+(c.includes("?")?"&":"?")+"undo="+UNDO,"POST");setUndo(r.undoIn)}}
-  catch(e){ok=false;if(e instanceof BadKey){busy=false;login(e.message);return false}errbox.textContent=e.name==="AbortError"||e instanceof TypeError?"The switch did not answer. If this change cut you off, it undoes itself within "+UNDO+" s.":e.message[0].toUpperCase()+e.message.slice(1)+"."}
-  try{vlans=await api("vlans")}catch{}
-  document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=false);busy=false;await poll();return ok}
-function fillPort(){const p=ports.find(x=>x.port===sel);if(!p)return;$("perr").textContent="";$("pon").checked=!!p.enabled;$("pspeed").value=p.speedSetting;$("pflow").checked=!!p.flowControl;flowRule()}
+  catch(e){ok=false;if(e instanceof BadKey){busy=false;work("");login(e.message);return false}errbox.textContent=e.name==="AbortError"||e instanceof TypeError?"The switch did not answer. If this change cut you off, it undoes itself within "+UNDO+" s.":e.message[0].toUpperCase()+e.message.slice(1)+"."}
+  try{vlans=await api("vlans");await readFeat(ok);if(ok)await readSys()}catch{}
+  document.querySelectorAll("form.edit .go,#save,#undo").forEach(b=>b.disabled=false);busy=false;await poll();work("");return ok}
+function fillPort(){const p=ports.find(x=>x.port===sel);if(!p)return;$("perr").textContent="";$("pon").checked=!!p.enabled;$("pspeed").value=p.speedSetting;$("pflow").checked=!!p.flowControl;flowRule();$("cout").textContent=$("qerr").textContent="";const f=feat.ports[sel-1];$("qprio").value=f.priority;$("qin").value=mbps(f.limitIn);$("qout").value=mbps(f.limitOut);$("qstorm").value=mbps(f.stormRate);for(const b of[1,2,4])$("st"+b).checked=!!(f.stormTypes&b)}
+const mbps=k=>k?String(+(k/1000).toPrecision(3)):"",bit=n=>1<<n-1,list=m=>m?range(m):"";
+function kbps(id){const t=$(id).value.trim().replace(",","."),v=Math.round(t*1000);if(!/^[\d.]*$/.test(t)||!(v>=0&&v<=1e6))throw Error("Limits must be between 0 and 1000 Mbps.");return v}
+function portMask(t){let m=0;for(const s of t.split(/[\s,]+/).filter(Boolean)){const r=/^(\d+)(?:-(\d+))?$/.exec(s),a=+r?.[1],b=+(r?.[2]??a);if(!(a>=1&&b<=24&&a<=b))throw Error("Write ports like 1-4, 7. They go from 1 to 24.");for(let i=a;i<=b;i++)m|=bit(i)}return m}
+async function readFeat(fill=true){feat=await api("features");if(fill)fillFeat()}
+function fillFeat(){const f=feat,g=$("gform");$("sqos").value=f.qosMode;$("sloop").checked=!!f.loop;$("sigmp").checked=!!f.igmp;$("ssup").checked=!!f.igmpSuppress;$("sled").checked=!!f.led;
+  if(g.children.length<9){f.groups.forEach((_,i)=>{const l=document.createElement("label"),n=document.createElement("input");l.className="f";n.size=9;n.id="g"+i;n.placeholder="No ports";l.append("Group "+(i+1),n);g.insertBefore(l,g.querySelector("button"))});for(let i=1;i<25;i++)$("mto").add(new Option("Port "+i,i))}
+  $("mto").value=f.mirrorTo;$("min").value=list(f.mirrorIn);$("mout").value=list(f.mirrorOut);f.groups.forEach((m,i)=>$("g"+i).value=list(m))}
+// Each form sends only what differs from the switch. calls() may throw a message for the user.
+const form=(id,err,calls)=>$(id).onsubmit=async e=>{e.preventDefault();let q;try{q=calls()}catch(x){$(err).textContent=x.message;return}if(!q.length){$(err).textContent="Nothing changed.";return}if(await change(q,$(err))&&sel)fillPort()};
+form("qform","qerr",()=>{const f=feat.ports[sel-1],q=[],p="ports="+mask(bit(sel)),i=kbps("qin"),o=kbps("qout"),r=kbps("qstorm"),t=r?[1,2,4].reduce((m,b)=>$("st"+b).checked?m|b:m,0):0;
+  if(i&&r)throw Error("A port can have a limit in or a storm limit, not both.");if(r&&!t)throw Error("Choose at least one kind of traffic for the storm limit.");if(+$("qprio").value!==f.priority)q.push(`priority?${p}&level=${$("qprio").value}`);
+  if($("qin").value!==mbps(f.limitIn)||$("qout").value!==mbps(f.limitOut))q.push(`limit?${p}&in=${i}&out=${o}`);if($("qstorm").value!==mbps(f.stormRate)||t!==f.stormTypes)q[r?"push":"unshift"](`storm?${p}&types=${t}&rate=${r}`);return q});
+form("sform","serr",()=>{const q=[],n=$("sname").value.trim(),c=(id,k,now)=>{if(+$(id).checked!==now)q.push(k+ +$(id).checked)};if(!/^[\w.-]{1,32}$/.test(n))throw Error("Use letters, digits, - _ or . for the name.");if(n!==$("name").textContent)q.push("name?name="+n);
+  if(+$("sqos").value!==feat.qosMode)q.push("qos?mode="+$("sqos").value);c("sloop","loop?on=",feat.loop);c("sigmp","igmp?on=",feat.igmp);c("ssup","igmp?suppress=",feat.igmpSuppress);c("sled","led?on=",feat.led);return q});
+form("mform","merr",()=>{const to=+$("mto").value,i=portMask($("min").value),o=portMask($("mout").value);if(!to)return feat.mirrorTo?["mirror?to=0"]:[];if(!(i|o))throw Error("Choose at least one port to copy from.");
+  return to===feat.mirrorTo&&i===feat.mirrorIn&&o===feat.mirrorOut?[]:[`mirror?to=${to}&in=${mask(i)}&out=${mask(o)}`]});
+form("gform","gerr",()=>{const now=feat.groups,want=now.map((_,i)=>portMask($("g"+i).value)),d=want.map((m,i)=>i).filter(i=>want[i]!==now[i]);return[...d.filter(i=>now[i]).map(i=>`group?id=${i+1}&ports=0`),...d.filter(i=>want[i]).map(i=>`group?id=${i+1}&ports=${mask(want[i])}`)]});
+$("cable").onclick=async()=>{const p=ports.find(x=>x.port===sel);if(busy||p.link&&!confirm(`Port ${sel} is in use. The test interrupts its connection for a few seconds. Test anyway?`))return;busy=true;clearTimeout(timer);work("Testing the cable…");$("perr").textContent=$("cout").textContent="";
+  try{const r=await api("cable?port="+sel,"POST"),say={ok:"OK",open:"open",short:"short circuit",crossed:"touches another pair",openShort:"open and short"};$("cout").textContent="Cable: "+r.pairs.map((x,i)=>`pair ${i+1} ${say[x.state]}${x.cm?` (about ${Math.round(x.cm/100)} m)`:""}`).join(", ")}
+  catch(e){$("perr").textContent=e instanceof TypeError||e.name==="AbortError"?"The switch did not answer.":e.message[0].toUpperCase()+e.message.slice(1)+"."}busy=false;work("");poll()};
 function flowRule(){const ok=["auto","1000"].includes($("pspeed").value);$("pflow").disabled=!ok;if(!ok)$("pflow").checked=false}
 $("pspeed").onchange=flowRule;
 $("pform").onsubmit=async e=>{e.preventDefault();const p=ports.find(x=>x.port===sel),q=[];if(+$("pon").checked!==p.enabled)q.push("enabled="+ +$("pon").checked);if($("pspeed").value!==p.speedSetting)q.push("speed="+$("pspeed").value);if(+$("pflow").checked!==p.flowControl)q.push("flowControl="+ +$("pflow").checked);
@@ -156,11 +190,11 @@ async function scan(){$("scan").disabled=true;$("scan").textContent="Reading…"
   catch(e){if(e instanceof BadKey)login(e.message);else $("status").textContent="Could not read the device table. Try again."}
   $("scan").disabled=false;$("scan").textContent="Refresh devices"}
 function login(msg=""){clearTimeout(timer);key=nonce=null;$("app").hidden=true;$("login").hidden=false;$("hostbox").hidden=onSwitch;$("loginerr").textContent=msg;$("key").focus()}
+async function readSys(){const s=await api("system");$("name").textContent=$("sname").value=s.name||"Switch";document.title=(s.name||"Switch")+" manager";$("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, firmware ${s.firmware.replace(/^.*Build (\d+).*$/,"$1")} build ${s.build}`}
 async function connect(k,host,keep){
   key=unhex(k);base=onSwitch?"":host.replace(/\/+$/,"");if(base&&!/^https?:/.test(base))base="http://"+base;nonce=last=macs=null;
-  const s=await api("system");vlans=await api("vlans");const store=keep?localStorage:sessionStorage;try{store.setItem("switch-key",k);store.setItem("switch-host",base)}catch{}
-  $("key").value="";$("login").hidden=true;$("app").hidden=false;$("name").textContent=s.name||"Switch";document.title=(s.name||"Switch")+" manager";
-  $("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, firmware ${s.firmware.replace(/^.*Build (\d+).*$/,"$1")} build ${s.build}`;await poll();scan()}
+  await readSys();vlans=await api("vlans");await readFeat();const store=keep?localStorage:sessionStorage;try{store.setItem("switch-key",k);store.setItem("switch-host",base)}catch{}
+  $("key").value="";$("login").hidden=true;$("app").hidden=false;await poll();scan()}
 $("login").querySelector("form").onsubmit=async e=>{e.preventDefault();const k=$("key").value.trim().toLowerCase(),b=e.submitter;
   if(!/^[0-9a-f]{64}$/.test(k)){$("loginerr").textContent="The key must be 64 characters, using 0-9 and a-f.";return}
   if(!onSwitch&&!$("host").value.trim()){$("loginerr").textContent="Enter the switch address.";return}

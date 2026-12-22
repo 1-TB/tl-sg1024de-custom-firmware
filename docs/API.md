@@ -9,6 +9,7 @@ Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on p
 | `ports` | Per port: state, link, speed, port VLAN, byte, packet and discard counters. `hw` is the chip's port number. |
 | `vlans` | 802.1Q VLANs; `members` and `tagged` are bit masks, bit 0 = port 1 |
 | `macs?p=0..8` | One ninth of the MAC table. Match `hw` with `ports`. On the real switch a page takes about 0.9 s. |
+| `features` | LEDs, loop prevention, IGMP, mirroring, link groups, QoS mode; per port priority, limits and storm control |
 
 ## Changes
 
@@ -19,6 +20,16 @@ Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on p
 | `vlan` | `id`, `name` (1 to 14 letters, digits, `-`, `_`), `members`, `tagged` (hex port masks). Adds or replaces a VLAN. |
 | `pvid` | `port`, `id`: VLAN for untagged traffic coming in. The port must be a member. |
 | `vlan/delete` | `id`. Ports that used it as their own VLAN go back to VLAN 1. |
+| `name` | `name`: 1 to 32 letters, digits, `-`, `_`, `.` |
+| `led`, `loop` | `on=0/1`: port LEDs, loop prevention |
+| `igmp` | `on=0/1` and/or `suppress=0/1` (report suppression) |
+| `mirror` | `to=1..24`, `in`, `out` (hex port masks): copies their traffic to port `to`. `to=0` turns it off. |
+| `group` | `id=1..8`, `ports` (hex mask, 2 to 4 ports, 0 removes it): static link group. The ports need the same speed, flow control and VLANs. |
+| `qos` | `mode=0/1/2`: by port, 802.1P, DSCP and 802.1P |
+| `priority` | `ports` (hex mask), `level=1..4` |
+| `limit` | `ports`, `in`, `out` in kbps, 0 = no limit. The switch rounds to steps of 64. |
+| `storm` | `ports`, `types` (1 unknown unicast + 2 multicast + 4 broadcast), `rate` in kbps, both 0 = off |
+| `cable` | `port`: tests the cable, up to 3 s, interrupts the link. Answers per pair `state` and length in `cm`. Changes no settings and starts no timer. |
 | `save` | Keeps all changes: writes the settings to flash once |
 | `restart` | Restarts the switch, which drops unsaved changes |
 
@@ -28,6 +39,9 @@ itself. The restart interrupts the whole network for about a minute. `undoIn` sh
 
 While the timer runs, nothing is written to flash, including changes made on the stock pages. TP-Link's own setters
 write flash on every change; `save_hook` in `src/api.c` holds that back.
+
+A port can have a limit in or a storm limit, not both: TP-Link's setters silently clear the other one, so the API
+refuses it. `priority`, `limit` and `storm` always change a whole link group.
 
 ## Signing
 

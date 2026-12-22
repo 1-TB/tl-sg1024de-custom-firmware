@@ -31,7 +31,7 @@ void *memset(void *p, int v, u32 n) { volatile u8 *b = p; while (n--) *b++ = v; 
 #define hw_port      FN(0xBFC52798, int, int, u32 *)
 #define logical_port FN(0xBFC52F24, int, u32 *, int)
 #define PORTS 24
-static u32 reg_read(int unit, u32 reg) { u32 v = 0; reg_get(unit, reg, &v); return v; }
+static __attribute__((noinline)) u32 reg_read(int unit, u32 reg) { u32 v = 0; reg_get(unit, reg, &v); return v; }
 
 /* State lives in the 2 KB above the stack top, which the stock firmware never uses. The bootloader's stack reaches down to 0xBF01FDC8, so stay below that.
    READY is a counter of the TDDP protocol, which build 2 turned off. Startup zeroes it, so every boot gets a new nonce. */
@@ -80,9 +80,10 @@ __asm__(".section .text\n.set push\n.set noreorder\n.set noat\n.globl crash_entr
 #define vlan_done    FN(0xBFC559F0, int, void)                    /* the stock page calls it after VLAN changes */
 
 typedef struct { u8 *conn; int n; char b[120]; } out;
-static void flush(out *o) { if (o->n) http_send(o->conn, o->b, o->n); o->n = 0; }
-static void ch(out *o, u32 c) { if (o->n == (int)sizeof o->b) flush(o); o->b[o->n++] = c; }
-static void str(out *o, const char *s) { while (*s) ch(o, (u8)*s++); }
+#define SHARED static __attribute__((noinline))      /* space is short: one copy of the small helpers */
+SHARED void flush(out *o) { if (o->n) http_send(o->conn, o->b, o->n); o->n = 0; }
+SHARED void ch(out *o, u32 c) { if (o->n == (int)sizeof o->b) flush(o); o->b[o->n++] = c; }
+SHARED void str(out *o, const char *s) { while (*s) ch(o, (u8)*s++); }
 static void hex(out *o, u32 v, int digits) { while (digits--) { u32 x = v >> (4 * digits) & 15; ch(o, x < 10 ? '0' + x : 'a' + x - 10); } }
 static void dec(out *o, u32 hi, u32 lo) {                         /* 64-bit value, long division in 16-bit steps */
     char t[20]; int n = 0;
@@ -91,7 +92,7 @@ static void dec(out *o, u32 hi, u32 lo) {                         /* 64-bit valu
         hi = v[0] << 16 | v[1]; lo = v[2] << 16 | v[3]; t[n++] = '0' + r; } while (hi | lo);
     while (n) ch(o, t[--n]);
 }
-static void num(out *o, const char *key, u32 v) { str(o, key); dec(o, 0, v); }
+SHARED void num(out *o, const char *key, u32 v) { str(o, key); dec(o, 0, v); }
 static void quoted(out *o, const char *s, int max) {
     ch(o, '"');
     for (; max-- && *s; s++) { u32 c = (u8)*s;
@@ -153,7 +154,7 @@ static void system_info(out *o) {
 }
 static const struct { char name[8]; u8 bits; } SPEEDS[6] = { {"auto", 0xFC}, {"10half", 0x40}, {"10full", 0x20}, {"100half", 0x10}, {"100full", 8}, {"1000", 0x84} };
 static int speed_of(u32 cfg) { for (int i = 1; i < 6; i++) if ((cfg & 0xFC) == SPEEDS[i].bits) return i; return 0; }
-static u32 pending(void) { return S->pending && COUNTDOWN > 0 ? COUNTDOWN : 0; }
+SHARED u32 pending(void) { return S->pending && COUNTDOWN > 0 ? COUNTDOWN : 0; }
 static void counter(out *o, const char *key, u32 reg) {            /* 64-bit byte counter, high word first */
     u32 h, l, h2 = reg_read(0, reg); do { h = h2; l = reg_read(0, reg + 4); h2 = reg_read(0, reg); } while (h != h2);
     str(o, key); dec(o, h, l);
@@ -199,21 +200,142 @@ static void macs(out *o, int page) {
     num(o, "],\"page\":", page); str(o, ",\"pages\":9"); num(o, ",\"error\":", err); ch(o, '}');
 }
 /* Changes. Each returns 0 or an error text. url is the signed part, so all parameters are authentic. */
-static const u8 *param(const u8 *u, int len, const char *name) {
+SHARED const u8 *param(const u8 *u, int len, const char *name) {
     for (const u8 *e = u + len; u < e; u++) if (*u == '?' || *u == '&') { const u8 *p = u + 1; const char *n = name; while (*n && *p == (u8)*n) p++, n++; if (!*n && *p == '=') return p + 1; }
     return 0;
 }
-static int number(const u8 *u, int len, const char *name, u32 lo, u32 hi, int base) {     /* -1 missing, -2 bad */
+static const char REFUSED[] = "!the switch refused this change";      /* ! = part of it may be active */
+SHARED int number(const u8 *u, int len, const char *name, u32 lo, u32 hi, int base) {     /* -1 missing, -2 bad */
     const u8 *p = param(u, len, name); u32 v = 0; int n = 0; if (!p) return -1;
     for (; *p != '&' && *p > ' '; p++, n++) { u32 c = *p, x = c - '0' < 10 ? c - '0' : c - 'a' < 6 ? c - 'a' + 10 : 99; if (x >= (u32)base || n > 6) return -2; v = v * base + x; }
     return n && v >= lo && v <= hi ? (int)v : -2;
 }
-static int vlan_read(int id, u32 v[10]) {                          /* 1 if the VLAN exists */
+SHARED int vlan_read(int id, u32 v[10]) {                          /* 1 if the VLAN exists */
     u16 at = 0, slot = 0x20; for (int i = 0; i < 10; i++) v[i] = 0;
     vlan_find(id, &at, &slot); if (slot >= 0x20) return 0;
     vlan_get(slot, (u8 *)v); return ((u8 *)v)[0x24] && *(u16 *)v == id;
 }
-static int is_q(void) { u32 m = 0; vlan_mode(&m); return m == 2; }
+SHARED int is_q(void) { u32 m = 0; vlan_mode(&m); return m == 2; }
+/* Everything below calls what the stock pages call, with ports counted from 0. */
+#define set_name     FN(0xBFC4E4C4, int, const char *)
+#define led_get      FN(0xBFC4E558, int, void)
+#define led_set      FN(0xBFC4E500, int, int)
+#define loop_get     FN(0xBFC4C850, int, u32 *)
+#define loop_set     FN(0xBFC4D52C, int, int)
+#define loop_store   FN(0xBFC4FCE4, int, u32 *)                   /* the stock main loop calls it some time after loop_set; a save before that would miss the change */
+#define LOOP_CHANGED (*(volatile u8 *)0xBF013F80)
+#define igmp_get     FN(0xBFC554B0, int, u32 *)
+#define igmp_set     FN(0xBFC55644, int, int)
+#define report_get   FN(0xBFC55470, int, u32 *)
+#define report_set   FN(0xBFC554F0, int, int)
+#define mirror_get   FN(0xBFC4FF54, int, u32 *, u32 *, u32 *, u32 *) /* on, port, masks in and out */
+#define mirror_set   FN(0xBFC55CE0, int, int, int, int, u32 *, u32 *)
+#define group_get    FN(0xBFC52A30, int, int, u32 *, u32 *)
+#define group_set    FN(0xBFC531CC, int, int, int, u32 *, int)
+#define group_del    FN(0xBFC53128, int, int)
+#define qos_get      FN(0xBFC51D6C, int, u32 *)
+#define qos_set      FN(0xBFC52394, int, int)
+#define prio_get     FN(0xBFC51D34, int, int, u32 *)
+#define prio_set     FN(0xBFC5231C, int, int, int)
+#define limit_in     FN(0xBFC51D8C, int, int, u32 *)              /* kbps, 0 = no limit; the switch rounds to steps of 64 */
+#define limit_out    FN(0xBFC51DCC, int, int, u32 *)
+#define set_limit_in  FN(0xBFC51F64, int, int, u32)
+#define set_limit_out FN(0xBFC5226C, int, int, u32)
+#define storm_get    FN(0xBFC51E0C, int, int, u8 *, u32 *)
+#define storm_set    FN(0xBFC52078, int, int, int, u32)           /* types: 1 unknown unicast, 2 multicast, 4 broadcast */
+#define cable_start  FN(0xBFC56594, int, int)
+#define cable_result FN(0xBFC565D0, int, int, u32 *)              /* waits for the result, up to 3 s */
+SHARED u32 group(int g) { u32 x[2] = {0}, m[4] = {0}; group_get(g, x, m); return m[0] & 0xFFFFFF; }
+SHARED int port_mask(const u8 *u, int len) { return number(u, len, "ports", 1, 0xFFFFFF, 16); }
+SHARED u32 with_groups(u32 m) { for (int g = 0; g < 8; g++) { u32 k = group(g); if (k & m) m |= k; } return m; }
+SHARED u32 grouped(void) { u32 m = 0; for (int g = 0; g < 8; g++) m |= group(g); return m; }
+static void features(out *o) {
+    u32 a = 0, b = 0, in[4] = {0}, eg[4] = {0};
+    num(o, "{\"undoIn\":", pending()); num(o, ",\"led\":", !!led_get()); loop_get(&a); num(o, ",\"loop\":", !!a);
+    a = 0; igmp_get(&a); report_get(&b); num(o, ",\"igmp\":", !!a); num(o, ",\"igmpSuppress\":", !!b);
+    a = b = 0; mirror_get(&a, &b, in, eg); num(o, ",\"mirrorTo\":", a ? b + 1 : 0); num(o, ",\"mirrorIn\":", in[0] & 0xFFFFFF); num(o, ",\"mirrorOut\":", eg[0] & 0xFFFFFF);
+    a = 0; qos_get(&a); num(o, ",\"qosMode\":", a); str(o, ",\"groups\":["); for (int g = 0; g < 8; g++) num(o, g ? "," : "", group(g));
+    str(o, "],\"ports\":[");
+    for (int p = 0; p < PORTS; p++) {
+        u32 pr = 0, i = 0, e = 0, r = 0; u8 t = 0; prio_get(p, &pr); limit_in(p, &i); limit_out(p, &e); storm_get(p, &t, &r);
+        num(o, p ? ",{\"port\":" : "{\"port\":", p + 1); num(o, ",\"priority\":", pr + 1); num(o, ",\"limitIn\":", i); num(o, ",\"limitOut\":", e); num(o, ",\"stormTypes\":", t); num(o, ",\"stormRate\":", r); ch(o, '}');
+    }
+    str(o, "]}");
+}
+static const char *change_name(const u8 *u, int len) {
+    const u8 *p = param(u, len, "name"); char t[36] = {0}; int n = 0; if (!p) return "name is missing";
+    for (; *p != '&'; p++) { u32 c = *p, l = c | 32; if (n > 31 || !((l >= 'a' && l <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) return "name: up to 32 letters, digits, - _ or ."; t[n++] = c; }
+    return !n ? "name is missing" : set_name(t) ? REFUSED : 0;
+}
+static const char *change_led(const u8 *u, int len) { int on = number(u, len, "on", 0, 1, 10); return on < 0 ? "on must be 0 or 1" : led_set(on) ? REFUSED : 0; }
+static const char *change_loop(const u8 *u, int len) {
+    int on = number(u, len, "on", 0, 1, 10); u32 now = 0; if (on < 0) return "on must be 0 or 1";
+    loop_get(&now); if (now == (u32)on) return 0;
+    LOOP_CHANGED = 1; now = on; return loop_set(on) || loop_store(&now) ? REFUSED : 0;
+}
+static const char *change_igmp(const u8 *u, int len) {
+    int on = number(u, len, "on", 0, 1, 10), sup = number(u, len, "suppress", 0, 1, 10);
+    if (on == -2 || sup == -2 || (on < 0 && sup < 0)) return "on and suppress must be 0 or 1";
+    return (on >= 0 && igmp_set(on)) || (sup >= 0 && report_set(sup)) ? REFUSED : 0;
+}
+static const char *change_mirror(const u8 *u, int len) {
+    int to = number(u, len, "to", 0, PORTS, 10), i = number(u, len, "in", 0, 0xFFFFFF, 16), e = number(u, len, "out", 0, 0xFFFFFF, 16); u32 in[2] = {0}, eg[2] = {0};
+    if (to < 0) return "to must be 0 (off) to 24";
+    if (to) { if (i < 0 || e < 0 || !(i | e)) return "in and out must be hex port masks with at least one port";
+        if ((i | e) >> (to - 1) & 1) return "a port cannot be copied to itself";
+        if (grouped() & (i | e | 1u << (to - 1))) return "ports in a link group cannot be mirrored";
+        in[0] = i; eg[0] = e; }
+    return mirror_set(1, !!to, to ? to - 1 : 0, in, eg) ? REFUSED : 0;
+}
+static const char *change_group(const u8 *u, int len) {
+    int id = number(u, len, "id", 1, 8, 10), m = number(u, len, "ports", 0, 0xFFFFFF, 16), n = 0, first = -1; u32 a = 0, b = 0, in[4] = {0}, eg[4] = {0}, v[10], mask[2] = {0}; u8 c0[4] = {0}, c[4] = {0}; u16 p0 = 0, p = 0; short list[66];
+    if (id < 0 || m < 0) return "id must be 1 to 8 and ports a hex port mask";
+    if (!m) return group(id - 1) && group_del(id - 1) ? REFUSED : 0;
+    for (int i = 0; i < PORTS; i++) if (m >> i & 1) {
+        n++; if (first < 0) { first = i; port_config(i, c0); port_pvid(i, &p0); continue; }
+        port_config(i, c); port_pvid(i, &p); if (c[0] != c0[0] || p != p0) return "the ports of a group need the same speed, flow control and port VLAN";
+    }
+    if (n < 2 || n > 4) return "a group needs 2 to 4 ports";
+    for (int g = 0; g < 8; g++) if (g != id - 1 && (group(g) & m)) return "a port is already in another group";
+    mirror_get(&a, &b, in, eg); if (a && ((in[0] | eg[0] | 1u << (b & 31)) & m)) return "ports used for mirroring cannot be in a group";
+    if (is_q()) { vlan_list(list); for (int i = 0; i < 32 && list[i] >= 0; i++) { vlan_get(list[i], (u8 *)v);
+        if (((u8 *)v)[0x24] && (((v[5] & m) && (v[5] & m) != (u32)m) || ((v[7] & m) && (v[7] & m) != (u32)m))) return "the ports of a group must be in the same VLANs"; } }
+    if (group(id - 1)) group_del(id - 1);
+    mask[0] = m; return group_set(id - 1, 0, mask, 0) || group(id - 1) != (u32)m ? REFUSED : 0;
+}
+static const char *change_qos(const u8 *u, int len) { int m = number(u, len, "mode", 0, 2, 10); return m < 0 ? "mode must be 0 to 2" : qos_set(m) ? REFUSED : 0; }
+/* Priority, limits and storm control take a port mask. A link group always changes as a whole, as on the stock pages. */
+static const char *change_priority(const u8 *u, int len) {
+    int m = port_mask(u, len), l = number(u, len, "level", 1, 4, 10); if (m < 0 || l < 0) return "ports must be a hex port mask and level 1 to 4";
+    m = with_groups(m); for (int i = 0; i < PORTS; i++) if ((m >> i & 1) && prio_set(i, l - 1)) return REFUSED;
+    return 0;
+}
+static const char ONE_LIMIT[] = "a port can have a limit in or a storm limit, not both";     /* the stock setters silently clear the other one */
+static const char *change_limit(const u8 *u, int len) {
+    int m = port_mask(u, len), in = number(u, len, "in", 0, 1000000, 10), eg = number(u, len, "out", 0, 1000000, 10); if (m < 0 || in < 0 || eg < 0) return "ports must be a hex port mask, in and out 0 to 1000000 kbps";
+    m = with_groups(m); for (int i = 0; in && i < PORTS; i++) { u8 t = 0; u32 r = 0; storm_get(i, &t, &r); if ((m >> i & 1) && r) return ONE_LIMIT; }
+    for (int i = 0; i < PORTS; i++) if ((m >> i & 1) && (set_limit_in(i, in) || set_limit_out(i, eg))) return REFUSED;
+    return 0;
+}
+static const char *change_storm(const u8 *u, int len) {
+    int m = port_mask(u, len), t = number(u, len, "types", 0, 7, 10), r = number(u, len, "rate", 0, 1000000, 10);
+    if (m < 0 || t < 0 || r < 0 || !t != !r) return "ports must be a hex port mask, types 1 to 7 and rate 1 to 1000000 kbps, or both 0";
+    m = with_groups(m); for (int i = 0; r && i < PORTS; i++) { u32 k = 0; limit_in(i, &k); if ((m >> i & 1) && k) return ONE_LIMIT; }
+    for (int i = 0; i < PORTS; i++) if ((m >> i & 1) && storm_set(i, t, r)) return REFUSED;
+    return 0;
+}
+static const char *cable(out *o, const u8 *u, int len) {           /* writes the answer itself unless it returns an error. Changes no settings. */
+    int port = number(u, len, "port", 1, PORTS, 10) - 1; u32 on = 0, l[8] = {0}, w[0x30] = {0}; u8 cfg[4] = {0}, *b = (u8 *)w; static const char *const names[] = { "short", "open", "crossed", "openShort" };
+    if (port < 0) return "port must be 1 to 24";
+    port_enabled(port, &on); port_config(port, cfg); port_link(port, l); if (!on || (cfg[0] & 0xFC) != 0xFC) return "the cable test needs an enabled port with automatic speed";
+    if (cable_start(port) || cable_result(port, w)) return "the cable test gave no result";
+    int giga = w[0] == 2; num(o, "{\"ok\":1,\"linkBefore\":", l[0] >> 24); str(o, ",\"pairs\":[");
+    for (int p = 0; p < (giga ? 4 : 2); p++) {
+        const char *s = "ok"; for (int k = 3; k >= 0; k--) if (giga ? b[4 + 4 * k + p] : w[1 + 2 * k + p]) s = names[k];
+        str(o, p ? ",{\"state\":\"" : "{\"state\":\""); str(o, s); num(o, "\",\"cm\":", giga ? ((u16 *)w)[10 + p] : w[9 + p]); ch(o, '}');
+    }
+    str(o, "]}"); return 0;
+}
 static const char *change_port(const u8 *u, int len) {
     int port = number(u, len, "port", 1, PORTS, 10), on = number(u, len, "enabled", 0, 1, 10), flow = number(u, len, "flowControl", 0, 1, 10), sp = -1; u8 cfg[4] = {0}; const u8 *p = param(u, len, "speed");
     if (port < 0) return "port must be 1 to 24";
@@ -222,13 +344,14 @@ static const char *change_port(const u8 *u, int len) {
         if (sp < 0) return "speed must be auto, 10half, 10full, 100half, 100full or 1000"; }
     if (on < 0 && flow < 0 && sp < 0) return "nothing to change";
     if (flow >= 0 || sp >= 0) {
+        if (grouped() >> (port - 1) & 1) return "the port is in a link group; remove the group to change its speed or flow control";
         port_config(port - 1, cfg);
         if (sp >= 0) cfg[0] = (cfg[0] & 3) | SPEEDS[sp].bits;
         if (flow >= 0) cfg[0] = (cfg[0] & 0xFC) | (flow ? 3 : 0);
         if ((cfg[0] & 3) && !(cfg[0] & 0x80)) return "flow control needs speed auto or 1000; send flowControl=0";
-        if (set_config(port - 1, cfg)) return "!the switch refused the port settings";
+        if (set_config(port - 1, cfg)) return REFUSED;
     }
-    if (on >= 0 && set_enabled(port - 1, on)) return "!the switch refused the port state";
+    if (on >= 0 && set_enabled(port - 1, on)) return REFUSED;
     return 0;
 }
 static const char *change_pvid(const u8 *u, int len) {
@@ -237,7 +360,7 @@ static const char *change_pvid(const u8 *u, int len) {
     if (!is_q()) return "802.1Q VLANs are off";
     if (!vlan_read(id, v)) return "no such VLAN";
     if (!(v[5] >> (port - 1) & 1)) return "the port is not a member of this VLAN";
-    return set_pvid(port - 1, id) || set_pvid2(port - 1, 0) || set_pvid3(port - 1, 0) ? "!the switch refused the port VLAN" : 0;
+    return set_pvid(port - 1, id) || set_pvid2(port - 1, 0) || set_pvid3(port - 1, 0) ? REFUSED : 0;
 }
 static const char *change_vlan(const u8 *u, int len) {
     int id = number(u, len, "id", 1, 4094, 10), m = number(u, len, "members", 1, 0xFFFFFF, 16), t = number(u, len, "tagged", 0, 0xFFFFFF, 16), n = 0, exists; u32 v[10], mem[2] = {0}, tag[2] = {0}; char name[16] = {0};
@@ -247,6 +370,7 @@ static const char *change_vlan(const u8 *u, int len) {
     if (!p) return "name is missing";
     for (; *p != '&'; p++) { u32 c = *p, l = c | 32; if (n > 13 || !((l >= 'a' && l <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return "name: up to 14 letters, digits, - or _"; name[n++] = c; }
     if (!is_q()) return "802.1Q VLANs are off";
+    for (int g = 0; g < 8; g++) { u32 k = group(g); if (((m & k) && (m & k) != k) || ((t & k) && (t & k) != k)) return "all ports of a link group must be in the same VLANs"; }
     exists = vlan_read(id, v);
     if (exists) {
         u32 gone = v[5] & ~m & 0xFFFFFF; u16 pvid;
@@ -257,7 +381,7 @@ static const char *change_vlan(const u8 *u, int len) {
         for (int i = 0; i < PORTS; i++) if ((gone >> i & 1) && vlan_count(i, 0) < 2) vlan_join(1, i, 0);
     }
     mem[0] = m; tag[0] = t; int bad = vlan_set(id, name, mem, tag); vlan_done();
-    return !bad ? 0 : exists ? "!the switch refused the VLAN" : "!the switch refused the VLAN; it holds 32 at most";
+    return !bad ? 0 : exists ? REFUSED : "!the switch refused the VLAN; it holds 32 at most";
 }
 static const char *delete_vlan(const u8 *u, int len) {
     int id = number(u, len, "id", 2, 4094, 10); u32 v[10], one[10]; u16 pvid;
@@ -266,11 +390,11 @@ static const char *delete_vlan(const u8 *u, int len) {
     if (!vlan_read(id, v)) return "no such VLAN";
     vlan_read(1, one);                                             /* ports whose own VLAN goes away move to VLAN 1, so they must be in it */
     for (int i = 0; i < PORTS; i++) { pvid = 0; port_pvid(i, &pvid); if (pvid == id && !(one[5] >> i & 1)) vlan_join(1, i, 0); }
-    int bad = vlan_del(id); vlan_done(); return bad ? "!the switch refused to delete the VLAN" : 0;
+    int bad = vlan_del(id); vlan_done(); return bad ? REFUSED : 0;
 }
 static const char *change_mode(const u8 *u, int len) {
     int on = number(u, len, "on", 0, 1, 10); if (on < 0) return "on must be 0 or 1";
-    return on == is_q() ? 0 : set_vlanmode(2, on) ? "!the switch refused the VLAN mode" : 0;
+    return on == is_q() ? 0 : set_vlanmode(2, on) ? REFUSED : 0;
 }
 /* Updates. The loader (loader.c) does everything that could leave the switch without a working image; this only fills the blank area and asks for it. */
 #define flash_chip  FN(0xBF018E58, void *, u32)
@@ -371,8 +495,11 @@ static const char *update_rollback(void) {                        /* the bootloa
 static void crash_info(out *o) {                                  /* the last crash since power-on, raw words (a rollback overwrites them); tools/crash.py explains them */
     str(o, "{\"step\":"); dec(o, 0, STEP); str(o, ",\"crash\":\""); if (CRASH[0] == 0x43525348) for (int i = 0; i < 23 + (int)(CRASH[22] <= 48 ? CRASH[22] : 0); i++) hex(o, CRASH[i], 8); str(o, "\"}");
 }
-static int is(const u8 *p, const char *name) { while (*name) if (*p++ != (u8)*name++) return 0; return *p == '?' || *p == ' '; }
+SHARED int is(const u8 *p, const char *name) { while (*name) if (*p++ != (u8)*name++) return 0; return *p == '?' || *p == ' '; }
 
+static const struct { char name[12]; const char *(*run)(const u8 *, int); } CHANGES[] = {
+    {"port", change_port}, {"pvid", change_pvid}, {"vlan", change_vlan}, {"vlan/delete", delete_vlan}, {"vlan/mode", change_mode}, {"name", change_name}, {"led", change_led}, {"loop", change_loop},
+    {"igmp", change_igmp}, {"mirror", change_mirror}, {"group", change_group}, {"qos", change_qos}, {"priority", change_priority}, {"limit", change_limit}, {"storm", change_storm} };
 __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
     const u8 *url = *(const u8 **)(conn + 0x8C), *p = url + 8; out o; int len = 0;
     int method = *(int *)(conn + 4);                               /* 1 GET, 2 POST */
@@ -393,6 +520,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
             else if (is(p, "ports")) ports(&o);
             else if (is(p, "vlans")) vlans(&o);
             else if (is(p, "macs") && p[4] == '?' && p[5] == 'p' && p[6] == '=' && p[7] >= '0' && p[7] <= '8' && p[8] == '&') macs(&o, p[7] - '0');
+            else if (is(p, "features")) features(&o);
             else if (is(p, "update")) update_info(&o);
             else if (is(p, "crash")) crash_info(&o);
             else if (is(p, "update/blocks")) { int g = number(p, url + len - 67 - p, "page", 0, 13, 10); if (g < 0) str(&o, "{\"error\":\"page must be 0 to 13\"}"); else update_blocks(&o, g); }
@@ -402,6 +530,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         const char *err = 0; const u8 *q = p; int n = url + len - 67 - p, undo = number(q, n, "undo", 5, 600, 10);
         if (undo == -2) err = "undo must be 5 to 600 seconds";
         else if (COUNTDOWN > 0 && !S->pending) err = "the switch is about to restart";
+        else if (is(p, "cable")) { err = cable(&o, q, n); if (!err) return end(&o); }
         else if (is(p, "save")) { COUNTDOWN = 0; S->pending = 0; save_config(); }
 #ifdef TEST_CRASH
         else if (is(p, "crash/now")) { STEP = 1; __asm__ volatile("break"); }
@@ -413,7 +542,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         else if (is(p, "update/promote")) err = update_promote(q, n);
         else if (is(p, "restart")) { S->pending = 1; COUNTDOWN = 2; }
         else {
-            const char *(*f)(const u8 *, int) = is(p, "port") ? change_port : is(p, "pvid") ? change_pvid : is(p, "vlan") ? change_vlan : is(p, "vlan/delete") ? delete_vlan : is(p, "vlan/mode") ? change_mode : 0;
+            const char *(*f)(const u8 *, int) = 0; for (u32 k = 0; k < sizeof CHANGES / sizeof *CHANGES; k++) if (is(p, CHANGES[k].name)) f = CHANGES[k].run;
             /* Arm first: if a change cuts the caller off, the restart brings the saved settings back. */
             if (!f) err = "not found";
             else { int was = pending(); S->pending = 1; COUNTDOWN = undo > 0 ? undo : 60; STEP = 1; err = f(q, n); STEP = 2; if (err && *err != '!' && !was) { COUNTDOWN = 0; S->pending = 0; } }

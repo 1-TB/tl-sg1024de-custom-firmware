@@ -83,3 +83,15 @@ Found while fixing build 4, reproduced in the emulator with the stock firmware (
 - A login request without a user name, password or `logon` field.
 
 Still open: the list of request parameters seems to have no size limit in the code. 300 parameters did no visible harm in the emulator. `tools/test_requests.py` sends all of these.
+
+## Build 6: the other settings (on the switch since 2026-12-22)
+
+Name, port LEDs, loop prevention, IGMP snooping, mirroring, link groups, QoS mode, priority, speed and storm limits, and a
+cable test, in the API ([docs/API.md](docs/API.md)) and the web manager. The page shows "Working…" during a change.
+
+- Tests: `tools/test_features.py` compares each setting with the stock pages, then checks refusals, undo and saving.
+- On the real switch only the cable test has been run: 3.5 s, port 20 without link gave all pairs open at 1.38 m. Either a loose
+  cable or a fixed offset; compare with a cable of known length. The emulator has no cable hardware.
+- Changing the other new settings is tested in the emulator only.
+- Still only on the stock pages: IP address, password, settings backup, factory reset.
+- The API and the web manager share 39,680 bytes; `tools/build3.py` prints what is left, `tools/sizes.py` where it goes.

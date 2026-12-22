@@ -4,7 +4,7 @@ import collections, gzip, hashlib, os, pathlib, secrets, struct, subprocess, sys
 from capstone import Cs, CS_ARCH_MIPS, CS_MODE_MIPS32, CS_MODE_BIG_ENDIAN
 import build2
 ROOT, BASE = build2.ROOT, build2.BASE
-CODE, UI, END = 0xBFCDA100, 0xBFCE0000, 0xBFC08000 + 0xF7000
+CODE, END = 0xBFCDA100, 0xBFC08000 + 0xF7000
 GATE_LUI, GATE_LOW = 0xBFC37E30, 0xBFC37E38      # lui/addiu a2: the request handler given to the web server
 
 LOADER, STARTUP = 0xBFC08720, 0xBFC08410         # the loader takes the place of the start-up data, which moves to DATA
@@ -53,9 +53,13 @@ def vectors(old, crash):                         # exception vectors: startup co
 
 def build(stock, number=3, extra=''):
     d = bytearray(build2.build(stock)); two = bytes(d)
-    ui = gzip.compress((ROOT / 'web/index.html').read_bytes(), 9, mtime=0); 
-    (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')
-    blob, text, sym = compile_c('api', CODE); ldr, ltext, _ = compile_c('loader', 0xBF010000); ldr += bytes(-len(ldr) % 4)
+    page = (ROOT / 'web/index.html').read_text(); ui = gzip.compress(''.join(l.strip() + '\n' for l in page.splitlines() if l.strip() and not l.startswith('// ')).encode(), 9, mtime=0)
+    UI = CODE                                    # the web manager follows the API directly; the first pass only measures the API
+    for _ in range(2):
+        (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')
+        blob, text, sym = compile_c('api', CODE); UI = UI if _ else CODE + len(blob) + 255 & ~255
+    print(f'API {len(blob)} and web manager {len(ui)} bytes, {VECTORS - UI - len(ui)} left')
+    ldr, ltext, _ = compile_c('loader', 0xBF010000); ldr += bytes(-len(ldr) % 4)
     assert CODE + len(blob) <= UI and UI + len(ui) <= VECTORS, (len(blob), len(ui))
     md = Cs(CS_ARCH_MIPS, CS_MODE_MIPS32 | CS_MODE_BIG_ENDIAN); md.skipdata = True
     known = {i.mnemonic for i in md.disasm(stock[0x2D10:0x4C000], BASE + 0x2D10)}; ours = list(md.disasm(blob[:text], CODE)) + list(md.disasm(ldr[:ltext], 0xBF010000)); assert len(ours) == (text + ltext) // 4
