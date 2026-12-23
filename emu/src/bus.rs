@@ -13,7 +13,8 @@ pub struct Bus {
     pub uart: Vec<u8>, pub uart_total: u64, pub uart_in: std::collections::VecDeque<u8>, uart_ier: u32, uart_lcr: u32, timers: [Timer; 5], pub stats: BTreeMap<u32, RegStat>, pub unmapped: BTreeMap<u32, RegStat>,
     pub reset: bool, pub bad: Option<(u32, bool)>, pub gpio_low: u32, pub trace: bool, pub st: crate::switch::SwitchState, pub nic: crate::nic::Nic,
 }
-pub const INSN_PER_US: u64 = 100; // virtual clock: 100 instructions per microsecond
+// Virtual clock: 100 instructions per microsecond. "slow" (cargo --features slow) is close to the real switch, which runs most code uncached.
+pub const INSN_PER_US: u64 = if cfg!(feature = "slow") { 1 } else { 100 };
 
 impl Bus {
     pub fn new(flash: Vec<u8>) -> Self {
@@ -87,7 +88,7 @@ impl Bus {
         0x3004 => self.pending(),
         // GPIO A-D data: outputs read back, inputs idle high (low on the reset button would mean it is held down)
         0x350C => { let dir = *self.soc.get(&0x3508).unwrap_or(&0); let out = *self.soc.get(&0x350C).unwrap_or(&0); out & dir | !dir & !self.gpio_low }
-        0x3100..=0x314C => { let t = self.timers[(r - 0x3100) as usize / 16]; match r & 0xC { 0 => t.data, 4 => self.timer_ticks(&t) % (t.data.max(1)), 8 => t.ctrl, _ => t.int } }
+        0x3100..=0x314C => { let t = self.timers[(r - 0x3100) as usize / 16]; match r & 0xC { 0 => t.data, 4 if r == 0x3114 && std::env::var_os("STOP_TIMER1").is_some() => 0, 4 => self.timer_ticks(&t) % (t.data.max(1)), 8 => t.ctrl, _ => t.int } }
         _ => *self.soc.get(&r).unwrap_or(&0) } }
     fn soc_write(&mut self, r: u32, v: u32) { match r {
         0x3100..=0x314C => { let now = self.now; let t = &mut self.timers[(r - 0x3100) as usize / 16]; match r & 0xC {

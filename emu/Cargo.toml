@@ -5,3 +5,6 @@ edition = "2021"
 
 [profile.release]
 debug = 1
+
+[features]
+slow = []   # as slow as the real switch, see bus.rs

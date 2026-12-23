@@ -14,7 +14,7 @@ impl Cpu {
         Cpu { r: [0; 32], hi: 0, lo: 0, pc: 0xBFC0_0000, next: 0xBFC0_0004, status: BEV | ERL, cause: 0, epc: 0, error_epc: 0,
             ebase: 0x8000_0000, compare: 0, badv: 0, insns: 0, count_off: 0, ll: false, slot: false, waiting: false, fault: None, cp0_other: [0; 256] }
     }
-    pub fn count(&self) -> u32 { ((self.insns * 5) as u32).wrapping_add(self.count_off) }
+    pub fn count(&self) -> u32 { ((self.insns * 500 / crate::bus::INSN_PER_US) as u32).wrapping_add(self.count_off) }
     /// The real CPU raises an exception for a null pointer; without this the emulator hid a crash in TP-Link's request parser.
     pub fn bad_access(&mut self, a: u32, store: bool, pc: u32) { eprintln!("[crash at {pc:08x}: bad {} of {a:08x}]", if store { "write" } else { "read" }); self.badv = a; self.exception(if store { 3 } else { 2 }, pc, false) }
     fn exception(&mut self, code: u32, pc: u32, slot: bool) {
@@ -37,7 +37,7 @@ impl Cpu {
     }
     fn cp0_write(&mut self, r: u32, sel: u32, v: u32) {
         match (r, sel) {
-            (9, 0) => self.count_off = v.wrapping_sub((self.insns * 5) as u32),
+            (9, 0) => self.count_off = v.wrapping_sub((self.insns * 500 / crate::bus::INSN_PER_US) as u32),
             (11, 0) => { self.compare = v; self.cause &= !(1 << 15 | 1 << 30) }
             (12, 0) => self.status = v,
             (13, 0) => self.cause = self.cause & !0x00C0_0300 | v & 0x00C0_0300,

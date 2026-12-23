@@ -16,7 +16,6 @@ void *memset(void *p, int v, u32 n) { volatile u8 *b = p; while (n--) *b++ = v; 
 #define http_send    FN(0xBF01BF68, void, void *, const void *, int)
 #define http_end     FN(0xBFC3ADB0, void, void *)
 #define reg_get      FN(0xBFC10858, int, int, u32, u32 *)         /* unit, register, value */
-#define table_read   FN(0xBFC878BC, int, int, int, int, u32 *)
 #define get_name     FN(0xBFC4E4CC, int, char *)                  /* 33 bytes */
 #define get_mac      FN(0xBFC4E4D4, int, u8 *)
 #define get_ip       FN(0xBFC4E1AC, int, u8 *, u8 *, u8 *)        /* address, mask, gateway */
@@ -37,10 +36,24 @@ static __attribute__((noinline)) u32 reg_read(int unit, u32 reg) { u32 v = 0; re
 /* State lives in the 2 KB above the stack top, which the stock firmware never uses. The bootloader's stack reaches down to 0xBF01FDC8, so stay below that.
    READY is a counter of the TDDP protocol, which build 2 turned off. Startup zeroes it, so every boot gets a new nonce. */
 #define CLIENTS 8
-struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending, cycle; };
+struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending, cycle, cycle_end, until, mid[16], ticks, cycle_ticks; };   /* cycle_end, until: clock() values */
 #define S ((volatile struct state *)0xBF01FA00)
 #define READY (*(volatile u32 *)0xBF013214)
 #define MAGIC 0x54505357u
+/* The clock: hardware timer 1, which nothing else uses, at the divider of the stock timer 0 (20 counts per ms, 28 bits, 3.7 hours). The stock firmware
+   loses time while it answers requests: its one-second routine only gets a flag, and the 50 ms interrupt is held back as well.
+   CLOCK_START is a counter of the disabled TDDP, zeroed at startup. A restart may leave the timer running, so times count from that value.
+   The lost seconds only ever make the stock count too slow. So every timer also counts those and ends with whichever comes first: if timer 1 stood still, all still end. */
+#define TIMER1 ((volatile u32 *)0xB8003110)                       /* length, count, control, interrupt */
+#define CLOCK_START (*(volatile u32 *)0xBF013210)
+#define HZ 20000
+static __attribute__((noinline)) u32 clock(void) {
+    if (!CLOCK_START) { TIMER1[0] = 0x0FFFFFFF; TIMER1[3] = 0x10000; TIMER1[2] = 0x11002710; CLOCK_START = TIMER1[1] | 0x80000000; S->ticks = 0; }
+    return TIMER1[1] & 0x0FFFFFFF;
+}
+static u32 uptime(void) { u32 t = ((clock() - CLOCK_START) & 0x0FFFFFFF) / HZ; return t > S->ticks ? t : S->ticks; }      /* only valid for the first 3.7 hours */
+static u32 after(int seconds) { return clock() + seconds * HZ; }
+static int left(u32 end) { return (int)((end - clock()) << 4) >> 4; }                           /* counts until then, negative = over */
 #define COUNTDOWN (*(volatile int *)0xBF0013E0)                   /* seconds until the stock main loop restarts the switch, 0 = off */
 
 /* The stock setters write the whole configuration to flash every time. build3.py makes the save function start here instead:
@@ -80,15 +93,20 @@ __asm__(".section .text\n.set push\n.set noreorder\n.set noat\n.globl crash_entr
 #define vlan_count   FN(0xBFC53E40, int, int, u16 *)              /* number of VLANs a port is in */
 #define vlan_done    FN(0xBFC559F0, int, void)                    /* the stock page calls it after VLAN changes */
 
-typedef struct { u8 *conn; int n; char b[120]; } out;
+typedef struct { u8 *conn; int n; char b[120]; } out;          /* larger would push the callers out of the crash record */
 #define SHARED static __attribute__((noinline))      /* space is short: one copy of the small helpers */
 SHARED void flush(out *o) { if (o->n) http_send(o->conn, o->b, o->n); o->n = 0; }
 SHARED void ch(out *o, u32 c) { if (o->n == (int)sizeof o->b) flush(o); o->b[o->n++] = c; }
-SHARED void str(out *o, const char *s) { while (*s) ch(o, (u8)*s++); }
+SHARED void str(out *o, const char *s) {                           /* most of an answer goes through here; the code runs uncached, so every instruction counts */
+    int n = o->n; u32 c;
+    while ((c = (u8)*s++)) { if (n == (int)sizeof o->b) { o->n = n; flush(o); n = 0; } o->b[n++] = c; }
+    o->n = n;
+}
 static void hex(out *o, u32 v, int digits) { while (digits--) { u32 x = v >> (4 * digits) & 15; ch(o, x < 10 ? '0' + x : 'a' + x - 10); } }
 static void dec(out *o, u32 hi, u32 lo) {                         /* 64-bit value, long division in 16-bit steps */
     char t[20]; int n = 0;
-    do { u32 r = 0, v[4] = { hi >> 16, hi & 0xFFFF, lo >> 16, lo & 0xFFFF };
+    if (!hi) { do { u32 q = lo / 10; t[n++] = '0' + (lo - q * 10); lo = q; } while (lo); }
+    else do { u32 r = 0, v[4] = { hi >> 16, hi & 0xFFFF, lo >> 16, lo & 0xFFFF };
         for (int i = 0; i < 4; i++) { r = r << 16 | v[i]; v[i] = r / 10; r %= 10; }
         hi = v[0] << 16 | v[1]; lo = v[2] << 16 | v[3]; t[n++] = '0' + r; } while (hi | lo);
     while (n) ch(o, t[--n]);
@@ -111,10 +129,10 @@ static int end(out *o) { flush(o); http_end(o->conn); return 0; }
 static u32 cycles(void) { u32 v; __asm__ volatile("mfc0 %0, $9" : "=r"(v)); return v; }
 
 static void new_nonce(void) {
-    sha s; u32 r[8]; hmac_init(&s, API_KEY);
+    sha s; u32 r[8]; hmac_key(S->mid, API_KEY); hmac_init(&s, S->mid);
     for (int i = 0; i < 0x600 / 4; i++) { u32 v = ((volatile u32 *)0xBF01FA00)[i]; sha_add(&s, &v, 4); }     /* leftovers, includes the old nonce */
     for (int i = 0; i < 28; i++) { u32 v = reg_read(0, 0x1204 + 256 * i) + cycles(); sha_add(&s, &v, 4); }     /* traffic counters and timing */
-    hmac_end(&s, API_KEY, r);
+    hmac_end(&s, S->mid, r);
     for (int i = 0; i < 4; i++) S->nonce[i] = r[i];
     for (int i = 0; i < CLIENTS; i++) S->c[i].id[0] = S->c[i].id[1] = S->c[i].n = 0;
 }
@@ -127,9 +145,9 @@ static int authorized(const u8 *url, int len, int post) {
     sha s; u32 r[8], id[2], n, x, bad = 0; const u8 *t = url + len - 96;
     if (len < 106 || (t[-1] != '?' && t[-1] != '&') || t[0] != 'c' || t[1] != '=' || t[18] != '&' || t[19] != 'n' || t[20] != '=' || t[29] != '&' || t[30] != 's' || t[31] != '=') return 0;
     if (!from_hex(t + 2, 8, id) || !from_hex(t + 10, 8, id + 1) || !from_hex(t + 21, 8, &n) || !n || !(id[0] | id[1])) return 0;
-    hmac_init(&s, API_KEY); sha_add(&s, post ? "POST " : "GET ", post ? 5 : 4); sha_add(&s, url, len - 67); sha_byte(&s, '\n');
+    hmac_init(&s, S->mid); sha_add(&s, post ? "POST " : "GET ", post ? 5 : 4); sha_add(&s, url, len - 67); sha_byte(&s, '\n');
     for (int i = 0; i < 32; i++) { x = S->nonce[i >> 3] >> (28 - 4 * (i & 7)) & 15; sha_byte(&s, x < 10 ? '0' + x : 'a' + x - 10); }
-    hmac_end(&s, API_KEY, r);
+    hmac_end(&s, S->mid, r);
     for (int i = 0; i < 8; i++) { if (!from_hex(t + 32 + 8 * i, 8, &x)) return 0; bad |= x ^ r[i]; }
     if (bad) return 0;
     for (int i = 0; i < CLIENTS; i++) {
@@ -155,16 +173,25 @@ static void system_info(out *o) {
 }
 static const struct { char name[8]; u8 bits; } SPEEDS[6] = { {"auto", 0xFC}, {"10half", 0x40}, {"10full", 0x20}, {"100half", 0x10}, {"100full", 8}, {"1000", 0x84} };
 static int speed_of(u32 cfg) { for (int i = 1; i < 6; i++) if ((cfg & 0xFC) == SPEEDS[i].bits) return i; return 0; }
+/* The settings of all ports in RAM. The stock getters copy the whole 300 bytes for every value. Before they are loaded, ask those. */
+static int port_state(int p, u8 *cfg) {                            /* returns enabled; cfg as port_config fills it */
+    if (*(volatile u8 *)0xBF0015E0) {
+        const volatile u8 *b = (const volatile u8 *)0xBF001648 + 0x64 + p; u32 v = 0; for (int i = 0; i < 8; i++, b += 25) v = v << 1 | (*b & 1);
+        cfg[0] = v; return ((volatile u32 *)0xBF001648)[p] != 0;
+    }
+    u32 on = 0; port_enabled(p, &on); port_config(p, cfg); return !!on;
+}
+static void arm(int seconds) { COUNTDOWN = seconds; S->until = after(seconds); }
 SHARED u32 pending(void) { return S->pending && COUNTDOWN > 0 ? COUNTDOWN : 0; }
 static void counter(out *o, const char *key, u32 reg) {            /* 64-bit byte counter, high word first */
     u32 h, l, h2 = reg_read(0, reg); do { h = h2; l = reg_read(0, reg + 4); h2 = reg_read(0, reg); } while (h != h2);
     str(o, key); dec(o, h, l);
 }
 static void ports(out *o) {
-    num(o, "{\"undoIn\":", pending()); num(o, ",\"cycling\":", S->cycle >> 8); str(o, ",\"ports\":[");
+    num(o, "{\"undoIn\":", pending()); num(o, ",\"cycling\":", S->cycle); str(o, ",\"ports\":[");
     for (int p = 0; p < PORTS; p++) {
-        u32 on = 0, l[8] = {0}, lp = 0, hp = 0; u16 pvid = 0; u8 cfg[4] = {0};
-        port_enabled(p, &on); port_link(p, l); port_config(p, cfg); port_pvid(p, &pvid); logical_port(&lp, p); hw_port(lp, &hp);
+        u32 l[8] = {0}, lp = 0, hp = 0; u16 pvid = 0; u8 cfg[4] = {0};
+        int on = port_state(p, cfg); port_link(p, l); port_pvid(p, &pvid); logical_port(&lp, p); hw_port(lp, &hp);
         u32 up = l[0] >> 24, r = 0x1200 + 256 * (hp & 31);
         num(o, p ? ",{\"port\":" : "{\"port\":", p + 1); num(o, ",\"enabled\":", !!on); num(o, ",\"link\":", !!up);
         num(o, ",\"speed\":", !up ? 0 : l[2] == 0 ? 10 : l[2] == 1 ? 100 : l[2] == 2 ? 1000 : 0); num(o, ",\"fullDuplex\":", up && l[1]);
@@ -187,11 +214,18 @@ static void vlans(out *o) {
         } }
     str(o, "]}");
 }
+/* One entry of the address table (type 0) or its overflow part (type 1), as table_read(0, 10 or 4, ..) does through five helper calls. */
+#define SW(r) (*(volatile u32 *)(0xBB000000 + (r)))
+static int mac_entry(int slot, u32 *w) {
+    SW(0x6900) = 0x18000 | (slot < 0x2000 ? (u32)slot : 0x2000 | (slot - 0x2000)); int n = 500;
+    while (SW(0x6900) & 0x10000) if (!--n) return 1;
+    w[0] = SW(0x6908); w[1] = SW(0x690C); w[2] = SW(0x6910); return 0;
+}
 static void macs(out *o, int page) {
     u32 w[5]; int slot = page << 10, stop = page == 8 ? 0x2040 : slot + 1024, first = 1, err = 0;
     str(o, "{\"macs\":[");
     for (; slot < stop; slot++) {
-        err = slot < 0x2000 ? table_read(0, 10, slot, w) : table_read(0, 4, slot - 0x2000, w);
+        err = mac_entry(slot, w);
         if (err) break;
         if ((w[0] & 0x00600000) || (!(w[0] & 0x000E0000) && !(w[1] & 0xD0000000)) || (w[1] & 0x00100000)) continue;    /* see mactable.c */
         str(o, first ? "{\"mac\":\"" : ",{\"mac\":\""); first = 0;
@@ -348,7 +382,7 @@ static const char *change_storm(const u8 *u, int len) {
     return 0;
 }
 /* Turns a port off for a few seconds. Only the hardware: the stored setting stays "on", so nothing is written to flash and any restart ends it.
-   S->cycle: port << 8 | seconds left. trial_tick turns the port on again, so it also works for the port the caller is connected to. */
+   S->cycle: the port, until S->cycle_end. trial_tick or the next request turns the port on again, so it also works for the port the caller is connected to. */
 #define hw_enable    FN(0xBFC27538, int, int, int)
 static int port_power(int p, int on) { u32 lp = 0, hp = 0; logical_port(&lp, p); hw_port(lp, &hp); return hw_enable(hp, on); }
 static const char *cycle(const u8 *u, int len) {
@@ -356,13 +390,11 @@ static const char *cycle(const u8 *u, int len) {
     if (port < 0 || s == -2) return "port must be 1 to 24 and seconds 1 to 60";
     if (S->cycle) return "another port is restarting, try again in a few seconds";
     port_enabled(port - 1, &on); if (!on) return "the port is turned off";
-    S->cycle = port << 8 | ((s > 0 ? s : 5) + 1);                  /* the first tick comes after 0 to 1 s */
-    port_power(port - 1, 0); return 0;
+    port_power(port - 1, 0); if (s < 0) s = 5; S->cycle_end = after(s); S->cycle_ticks = S->ticks + s + 1; S->cycle = port; return 0;
 }
 static void cycle_tick(void) {
-    u32 c = S->cycle, on = 0; if (READY != MAGIC || !c) return;
-    if ((c & 0xFF) > 1) { S->cycle = c - 1; return; }
-    S->cycle = 0; port_enabled((c >> 8) - 1, &on); if (on) port_power((c >> 8) - 1, 1);     /* unless it was turned off meanwhile */
+    u32 c = S->cycle, on = 0; if (READY != MAGIC || !c || (left(S->cycle_end) > 0 && (int)(S->cycle_ticks - S->ticks) > 0)) return;
+    S->cycle = 0; port_enabled(c - 1, &on); if (on) port_power(c - 1, 1);     /* unless it was turned off meanwhile */
 }
 static const char *cable(out *o, const u8 *u, int len) {           /* writes the answer itself unless it returns an error. Changes no settings. */
     int port = number(u, len, "port", 1, PORTS, 10) - 1; u32 on = 0, l[8] = {0}, w[0x30] = {0}; u8 cfg[4] = {0}, *b = (u8 *)w; static const char *const names[] = { "short", "open", "crossed", "openShort" };
@@ -445,7 +477,6 @@ static const char *change_mode(const u8 *u, int len) {
 #ifndef TRIAL_SECONDS
 #define TRIAL_SECONDS 600
 #endif
-#define TICKS (*(volatile u32 *)0xBF013210)                       /* the other counter of the disabled TDDP, zeroed at startup */
 static void header_mark(u32 bit) { u32 w = *(volatile u32 *)F(8) & ~(bit << 16); flash_write(&w, F(8), 4); }
 static int page_copy(u32 from, u32 to) {                          /* 256 bytes through RAM, checked */
     u32 b[64], x = 0; for (int i = 0; i < 64; i++) { b[i] = ((volatile u32 *)from)[i]; x |= ~b[i]; }
@@ -478,17 +509,20 @@ static int login_complete(u8 *conn) {
 #endif
 /* Called every second by the stock main loop, in place of the call at 0xBFC37B54. A new version that nobody confirms goes away by itself. */
 int trial_tick(void) {
+    clock(); S->ticks++;
 #ifdef TEST_CRASH
-    if (ON_TRIAL(ST) && TICKS == 3) __asm__ volatile("break");      /* only in test images */
+    if (ON_TRIAL(ST) && uptime() >= 6) __asm__ volatile("break");      /* only in test images */
 #endif
-    if (ON_TRIAL(ST) && ++TICKS >= TRIAL_SECONDS) restart_now(0);
+    if (ON_TRIAL(ST) && uptime() >= TRIAL_SECONDS) restart_now(0);
     if (NEW_WAITING == 2 && !NEW_DELAY--) { NEW_WAITING = 0; address_set(0, 0, 0); dhcp_set(1); }
     cycle_tick();
+    /* Undo timer: set it to the time really left. The caller subtracts 1 next, and restarts at 0. */
+    if (READY == MAGIC && S->pending && COUNTDOWN > 0) { int t = left(S->until); t = t > 0 ? (t + HZ - 1) / HZ + 1 : 1; if (t < COUNTDOWN) COUNTDOWN = t; }
     return FN(0xBFC3E580, int, void)();
 }
 static void update_info(out *o) {
-    u32 s = ST, t = ON_TRIAL(s); str(o, "{\"state\":"); quoted(o, t ? "trial" : !(s & NOT_REFUSED) ? "refused" : "confirmed", 10);
-    num(o, ",\"secondsLeft\":", t ? TRIAL_SECONDS - TICKS : 0); num(o, ",\"build\":", API_BUILD); str(o, ",\"image\":\""); hex(o, *(volatile u32 *)F(0), 8);
+    u32 s = ST, t = ON_TRIAL(s), up = t ? uptime() : 0; str(o, "{\"state\":"); quoted(o, t ? "trial" : !(s & NOT_REFUSED) ? "refused" : "confirmed", 10);
+    num(o, ",\"secondsLeft\":", t && up < TRIAL_SECONDS ? TRIAL_SECONDS - up : 0); num(o, ",\"build\":", API_BUILD); str(o, ",\"image\":\""); hex(o, *(volatile u32 *)F(0), 8);
     str(o, "\",\"knownGood\":\""); hex(o, *(volatile u32 *)G(4) - 1 < 0xF7FF0 ? *(volatile u32 *)G(0) : 0, 8); num(o, "\",\"slots\":", SLOTS); ch(o, '}');
 }
 static void update_blocks(out *o, int page) {                     /* CRC32 of 16 blocks, so the sender knows what differs. Block 0 without the header. */
@@ -561,7 +595,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         while (len < 400 && url[len] > ' ') len++;
         if (READY != MAGIC) { S->pending = 0; S->cycle = 0; new_nonce(); READY = MAGIC; }
         if (method == 1 && is(p, "hello")) { start(&o, conn, 200); ch(&o, '{'); hello(&o); ch(&o, '}'); return end(&o); }
-        int ok = authorized(url, len, method == 2);
+        cycle_tick(); int ok = authorized(url, len, method == 2);
         start(&o, conn, 200);
         if (!ok) { str(&o, "{\"error\":\"unauthorized\","); hello(&o); ch(&o, '}'); return end(&o); }
         if (method == 1) {
@@ -593,12 +627,12 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
         else if (is(p, "update/promote")) err = update_promote(q, n);
         else if (is(p, "reset")) {                                 /* the stock main loop erases the settings and restarts */
             if (number(q, n, "erase", 1, 1, 10) < 0) err = "erase=1 is missing"; else { S->pending = 0; COUNTDOWN = 0; *(volatile u16 *)0xBF011130 |= 4; } }
-        else if (is(p, "restart")) { S->pending = 1; COUNTDOWN = 2; }
+        else if (is(p, "restart")) { S->pending = 1; arm(2); }
         else {
             const char *(*f)(const u8 *, int) = 0; for (u32 k = 0; k < sizeof CHANGES / sizeof *CHANGES; k++) if (is(p, CHANGES[k].name)) f = CHANGES[k].run;
             /* Arm first: if a change cuts the caller off, the restart brings the saved settings back. */
             if (!f) err = "not found";
-            else { int was = pending(); S->pending = 1; COUNTDOWN = undo > 0 ? undo : 60; STEP = 1; err = f(q, n); STEP = 2; if (err && *err != '!' && !was) { COUNTDOWN = 0; S->pending = 0; } }
+            else { int was = pending(); S->pending = 1; arm(undo > 0 ? undo : 60); STEP = 1; err = f(q, n); STEP = 2; if (err && *err != '!' && !was) { COUNTDOWN = 0; S->pending = 0; } }
         }
         if (err && *err == '!') err++;                             /* refused halfway: part of the change may be active, so the undo timer keeps running */
         if (err) { str(&o, "{\"error\":"); quoted(&o, err, 120); num(&o, ",\"undoIn\":", pending()); } else num(&o, "{\"ok\":1,\"undoIn\":", pending());

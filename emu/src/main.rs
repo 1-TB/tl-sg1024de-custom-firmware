@@ -13,6 +13,8 @@ fn main() {
     // Addresses whose call returns at once with a fixed value: --stub ADDR=VALUE (hex)
     let stubs: Vec<(u32, u32)> = a.windows(2).filter(|w| w[0] == "--stub").map(|w| { let (x, y) = w[1].split_once('=').unwrap(); (u32::from_str_radix(x, 16).unwrap(), u32::from_str_radix(y, 16).unwrap()) }).collect();
     let watch: Vec<u32> = a.windows(2).filter(|w| w[0] == "--watch").map(|w| u32::from_str_radix(&w[1], 16).unwrap()).collect();
+    // --profile ADDR: instructions spent in every call of ADDR, and the busiest 256-byte blocks
+    let prof = opt("--profile").map(|x| u32::from_str_radix(&x, 16).unwrap()); let mut span: Option<(u32, u64, std::collections::HashMap<u32, u64>)> = None;
     let mut link = opt("--net").map(|p| net::Net::connect(&p).expect("connect to passt")); let realtime = link.is_some(); let verbose = a.iter().any(|x| x == "--log-packets");
     // --mac SLOT,MAC,HWPORT,VLAN puts an entry into the forwarding table after every reset
     let macs: Vec<(u32, [u8; 6], u32, u32)> = a.windows(2).filter(|w| w[0] == "--mac").map(|w| { let f: Vec<&str> = w[1].split(',').collect(); let m: Vec<u8> = f[1].split(':').map(|x| u8::from_str_radix(x, 16).unwrap()).collect(); (f[0].parse().unwrap(), m.try_into().unwrap(), f[2].parse().unwrap(), f[3].parse().unwrap()) }).collect();
@@ -35,6 +37,12 @@ fn main() {
                 if watch.contains(&pc) { eprintln!("[watch {pc:08x} a0={:08x} a1={:08x} a2={:08x} a3={:08x} ra={:08x} t={}us]", cpu.r[4], cpu.r[5], cpu.r[6], cpu.r[7], cpu.r[31], cpu.insns / bus::INSN_PER_US) }
                 if let Some(s) = stubs.iter().find(|s| s.0 == pc) { cpu.r[2] = s.1; cpu.pc = cpu.r[31]; cpu.next = cpu.pc.wrapping_add(4); } }
             if cpu.pc == 0xBFC0_0000 && last_pc != 0 && opt_reset { cpu.fault = Some(format!("restarted from {last_pc:08x}")); break }
+            if prof.is_some() {
+                if span.is_none() && prof == Some(cpu.pc) { span = Some((cpu.r[31], cpu.insns, Default::default())) }
+                if let Some((ra, from, h)) = &mut span { if cpu.pc == *ra {
+                        let mut v: Vec<_> = h.iter().collect(); v.sort_by_key(|x| std::cmp::Reverse(x.1));
+                        eprintln!("[profile {} instructions: {}]", cpu.insns - *from, v.iter().take(12).map(|(a, n)| format!("{a:08x}:{n}")).collect::<Vec<_>>().join(" ")); span = None
+                    } else { *h.entry(cpu.pc & !0xFF).or_default() += 1 } } }
             if cpu.pc != last_pc.wrapping_add(4) { hist_pc[hp % 24] = (last_pc, cpu.pc); hp += 1 }
             if until == Some(cpu.pc) { cpu.fault = Some("reached".into()); break }
             if !bus.executable(cpu.pc) { cpu.fault = Some("executing unmapped memory".into()); break }
@@ -49,7 +57,7 @@ fn main() {
         while let Some(mut f) = bus.nic.tx.pop_front() {
             if f.len() > 16 && f[12..14] == [0x81, 0x00] { f.drain(12..16); if f.len() < 60 { f.resize(60, 0) } }      // the host is on an untagged port
             if verbose { eprintln!("tx {} {:02x?}", f.len(), &f[..f.len().min(42)]) } if let Some(n) = &mut link { n.send(&f); } }
-        if realtime && cpu.insns % 100_000 < 64 { let due = std::time::Duration::from_micros(cpu.insns / bus::INSN_PER_US); if let Some(d) = due.checked_sub(t0.elapsed()) { if d.as_micros() > 500 { std::thread::sleep(d) } } }
+        if realtime && cpu.insns % (bus::INSN_PER_US * 1000) < 64 { let due = std::time::Duration::from_micros(cpu.insns / bus::INSN_PER_US); if let Some(d) = due.checked_sub(t0.elapsed()) { if d.as_micros() > 500 { std::thread::sleep(d) } } }
         if cut > 0 && bus.flash.ops() >= cut { cut = 0; bus.ram.fill(0); eprintln!("[power cut after {} flash operations]", bus.flash.ops()); bus.reset = true }
         if bus.reset { eprintln!("[reset {} at {} ms, {} flash operations]", resets, cpu.insns / bus::INSN_PER_US / 1000, bus.flash.ops()); resets += 1; if resets > 20 { cpu.fault = Some("reset loop".into()); break }
             let mut n = bus::Bus::new(std::mem::take(&mut bus.flash.data)); (n.flash.erases, n.flash.programs, n.trace, n.now) = (bus.flash.erases, bus.flash.programs, bus.trace, bus.now); n.flash.log = std::mem::take(&mut bus.flash.log); n.flash.keep = bus.flash.keep; n.uart = std::mem::take(&mut bus.uart); n.ram = std::mem::take(&mut bus.ram);   /* a chip reset keeps RAM, a power cut cleared it above */ bus = n; inject(&mut bus); if let Some(l) = links { bus.st.link = l }

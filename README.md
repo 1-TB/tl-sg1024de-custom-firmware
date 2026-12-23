@@ -114,7 +114,17 @@ cable test, in the API ([docs/API.md](docs/API.md)) and the web manager. The pag
 - "Restart port" in the web manager, `port/cycle` in the API: off for 1 to 60 s (default 5), then on again, timed by the switch.
 - It calls only the hardware half of the stock on/off function (0xBFC27538, power bit in register 0xA104 + 4 * port). The stored
   setting stays on, so nothing is written to flash and any restart ends the cycle. The emulator now drops the link on that bit.
-- Known issue: on the real switch a 5 s cycle of a linked port was still off after 25 s while the bridge read the MAC table and a script
-  polled `ports`. The port came back afterwards. Likely cause, not proven: the stock one-second routine (0xBFC37B28) is one entry in the
-  main loop's timer table (0xBFC2E19C), and seconds are lost while requests keep the loop busy (`ports` takes about 0.9 s there). The undo
-  timer would stretch the same way. The emulator answers faster and does not show it (6.1 s). Fix idea: measure with a hardware timer.
+- Build 8 loses time while it is busy: a 5 s cycle of a linked port was still off after 25 s on the real switch. Fixed in build 9.
+
+## Build 9: faster answers, exact timers (on the switch since 2026-12-22)
+
+- Almost all code runs uncached from flash at roughly 2.5 us per instruction, so instruction counts decide the speed. `--profile bfcda100`
+  makes the emulator print them per request. Build 8 to 9: address table page 346k to 61k, `ports` 547k to 321k, `system` 58k to 42k.
+- On the real switch, build 8 to 9: address table page 0.92 to 0.18 s, `ports` 0.89 to 0.51 s, `features` 0.37 to 0.24 s, `vlans` 0.20 to 0.14 s, `system` 0.17 to 0.13 s.
+- What changed: the address table is read directly instead of through five helper calls per entry; port settings are read in place instead of
+  copying 300 bytes per value; the first SHA-256 block of both key hashes is computed once per nonce; text output needs fewer instructions.
+- Timers (port cycle, undo, trial) use hardware timer 1. The stock one-second routine only gets a flag and the 50 ms interrupt is held back during
+  requests, so both lose time. The stock seconds still count as a second trigger, in case timer 1 stands still.
+- `cargo build --release --features slow --target-dir target-slow` builds an emulator about as slow as the switch. It reproduces the late
+  port of build 8; `tools/test_busy.py` checks the timers under load.
+- Not done: running code through the CPU cache. The stock firmware never uses it.

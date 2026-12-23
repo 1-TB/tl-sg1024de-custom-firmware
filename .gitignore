@@ -6,7 +6,7 @@ backup/
 !.env.example
 __pycache__/
 *.log
-target/
+target*/
 api.key
 node_modules/
 *.png

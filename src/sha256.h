@@ -33,10 +33,14 @@ static void sha_end(sha *s) {
     for (int i = 0; i < 4; i++) sha_byte(s, 0);
     for (int i = 24; i >= 0; i -= 8) sha_byte(s, bits >> i);
 }
-static void hmac_init(sha *s, const u8 *key32) { sha_init(s); for (int i = 0; i < 64; i++) sha_byte(s, (i < 32 ? key32[i] : 0) ^ 0x36); }
-static void hmac_end(sha *s, const u8 *key32, u32 out[8]) {
+/* The first block of both hashes depends only on the key. hmac_key computes those two states once: mid[0..7] inside, mid[8..15] outside. */
+static void hmac_key(volatile u32 *mid, const u8 *key32) {
+    for (int k = 0; k < 2; k++) { sha s; sha_init(&s); for (int i = 0; i < 64; i++) sha_byte(&s, (i < 32 ? key32[i] : 0) ^ (k ? 0x5c : 0x36)); for (int i = 0; i < 8; i++) mid[8 * k + i] = s.h[i]; }
+}
+static void hmac_init(sha *s, const volatile u32 *mid) { for (int i = 0; i < 8; i++) s->h[i] = mid[i]; s->n = 64; }
+static void hmac_end(sha *s, const volatile u32 *mid, u32 out[8]) {
     sha_end(s); for (int i = 0; i < 8; i++) out[i] = s->h[i];
-    sha_init(s); for (int i = 0; i < 64; i++) sha_byte(s, (i < 32 ? key32[i] : 0) ^ 0x5c);
+    hmac_init(s, mid + 8);
     for (int i = 0; i < 32; i++) sha_byte(s, out[i >> 2] >> (24 - 8 * (i & 3)));
     sha_end(s); for (int i = 0; i < 8; i++) out[i] = s->h[i];
 }
