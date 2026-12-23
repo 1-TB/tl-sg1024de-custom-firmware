@@ -2,6 +2,12 @@
 
 Builds are numbered images. "On the switch" means installed and checked on a real TL-SG1024DE v7.0.
 
+## Build 11: an installer (tested in the emulator only)
+
+- `tl-sg1024de-installer.pyz` installs and updates the firmware with nothing but Python. It downloads TP-Link's image, applies our changes and
+  creates a personal key. `tools/make_release.py` builds it and stops if the key or a piece of TP-Link's code would end up in it.
+- The firmware is build 10 with one better label: frames over 1518 bytes are normal with VLAN tags, not "too long".
+
 ## Build 10: new web manager (on the switch since 2026-12-22)
 
 - The port panel stays on top and colors ports by link, VLAN or traffic. Below it are the tabs Ports, Devices, VLANs, Settings and System.

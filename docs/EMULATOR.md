@@ -7,7 +7,7 @@
     tools/emu_e2e.sh [image]        # end-to-end tests in about 20 s, never touches the real switch
 
 Extra options go in `EMU_ARGS`: `--mac SLOT,MAC,HWPORT,VLAN`, `--cut N` (power cut after N flash operations),
-`--link HEXMASK` (linked ports, with rising counters), `--trace` (chip registers), `--log-packets`, `--watch ADDR`. It needs the dumps in `backup/`, so it uses the real
+`--link HEXMASK` (linked ports, with rising counters), `--trace` (chip registers), `--log-packets`, `--watch ADDR`. It needs the [dumps](BUILDING.md#a-dump-for-the-emulator) in `backup/`, so it uses the real
 password. It has its own network through `passt` and is reachable from this computer only.
 
 Modelled: CPU, RAM, flash commands, serial, timers, interrupts, port-chip access, internal tables, packet DMA, reset.
