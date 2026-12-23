@@ -1,4 +1,5 @@
-set -u; cd "$(dirname "$0")/.."; . tools/switch.sh; umask 077
+# Checks before the first installation, with TP-Link's firmware still running; saves a settings backup.
+set -u; mkdir -p "$(dirname "$0")/../backup"; cd "$(dirname "$0")/.."; . tools/switch.sh; umask 077
 login && echo 'login ok' || { echo 'login FAILED'; exit 1; }
 c -m 8 $B/SystemInfoRpm.htm | grep -aoE 'TL-SG1024DE [0-9.]+|1\.0\.0 Build [0-9]+ Rel\.[0-9]+|([0-9A-F]{2}[:-]){5}[0-9A-F]{2}' | sort -u
 c -m 15 -o backup/config-before.cfg $B/config_back.cgi; echo "config backup: $(stat -c %s backup/config-before.cfg) bytes, starts $(head -c 4 backup/config-before.cfg | xxd -p)"

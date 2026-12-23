@@ -30,6 +30,6 @@ def build(stock: bytes) -> bytes:
     return bytes(d)
 
 if __name__ == '__main__':
-    out = build((ROOT / 'stock/stock.bin').read_bytes())
+    (ROOT / 'build').mkdir(mode=0o700, exist_ok=True); out = build((ROOT / 'stock/stock.bin').read_bytes())
     (ROOT / 'build/build1-dump.bin').write_bytes(out)
     print('build/build1-dump.bin', len(out), hashlib.sha256(out).hexdigest())

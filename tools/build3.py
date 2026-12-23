@@ -53,6 +53,7 @@ def vectors(old, crash):                         # exception vectors: startup co
     return bytes(v)
 
 def build(stock, number=3, extra=''):
+    (ROOT / 'build').mkdir(mode=0o700, exist_ok=True)
     d = bytearray(build2.build(stock)); two = bytes(d)
     page = (ROOT / 'web/index.html').read_text() if 'STOCK_PAGES' not in extra else '<!doctype html><title>Test image with the stock pages</title>'; ui = gzip.compress(''.join(l.strip() + '\n' for l in page.splitlines() if l.strip() and not l.startswith('// ')).encode(), 9, mtime=0)
     (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')

@@ -10,3 +10,4 @@ target*/
 api.key
 node_modules/
 *.png
+!docs/*.png

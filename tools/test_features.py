@@ -5,7 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent; B = os.environ['SWITCH_UR
 key = bytes.fromhex((ROOT / 'api.key').read_text()); bad = 0; a = Api(B, key)
 def check(name, ok, info=''):
     global bad; bad += not ok; print('PASS ' if ok else 'FAIL ', name, '' if ok else info, flush=True)
-pw = re.search(r"^SWITCH_PASSWORD='(.*)'$", (ROOT.parent / 'tplink-unifi-bridge/.env').read_text(), re.M)[1]
+pw = re.search(r"^SWITCH_PASSWORD='(.*)'$", (ROOT / '.env').read_text(), re.M)[1]
 def login():
     global op; op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())); op.addheaders = [('User-Agent', 'Mozilla/5.0'), ('Referer', B + '/')]
     op.open(B + '/logon.cgi', urllib.parse.urlencode({'username': 'admin', 'password': pw, 'cpassword': '', 'logon': 'Login'}).encode(), 9).read()

@@ -1,7 +1,7 @@
 # Updates that cannot kill the switch (build 3 and up)
 
 Checked in the emulator with the real bootloader. Build 3 was installed on a real switch through TP-Link's page on 2026-12-22 (about 66 s offline).
-Build 4 followed the same day through the API updater, with a trial start and confirmation (36 s offline). A rollback has not run there yet.
+Build 4 followed the same day through the API updater, with a trial start and confirmation (36 s offline). Builds 5 to 10 went the same way. A rollback has only run in the emulator.
 
 **The problem.** TP-Link's bootloader starts whatever has a valid header, and restores the spare slot by copying it byte by
 byte, header first. A power cut during that copy (about a million one-byte writes) leaves a dead switch. A new version that crashes is never undone.

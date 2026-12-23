@@ -1,7 +1,6 @@
-import { chromium } from "playwright-core"; import { readFileSync, readdirSync } from "fs"; import { homedir } from "os";
-const d = homedir() + "/.cache/ms-playwright/chromium_headless_shell-1255/", sub = readdirSync(d).find(x => x.startsWith("chrome")), exe = d + sub + "/" + readdirSync(d + sub).find(x => /^(chrome-)?headless.shell$/.test(x));
-const key = readFileSync(homedir() + "/Projects/tplink-sg1024de-firmware/api.key", "utf8").trim(), B = process.env.SWITCH_URL, out = (process.argv[2] ?? ".");
-const b = await chromium.launch({ executablePath: exe }), errs = [], ok = (n, v, i = "") => console.log(v ? "PASS " : "FAIL ", n, v ? "" : i);
+import { readFileSync } from "fs"; import { key, launch, root } from "./browser.mjs";
+const B = process.env.SWITCH_URL, out = (process.argv[2] ?? ".");
+const b = await launch(), errs = [], ok = (n, v, i = "") => console.log(v ? "PASS " : "FAIL ", n, v ? "" : i);
 const page = async (o) => { const c = await b.newContext(o), p = await c.newPage(); p.on("console", m => m.type() === "error" && errs.push(m.text())); p.on("pageerror", e => errs.push(String(e))); p.setDefaultTimeout(9000); return p; };
 let p = await page({ viewport: { width: 1180, height: 1000 }, colorScheme: "light" }), urls = []; p.on("request", r => urls.push(r.url()));
 const tab = t => p.click(`#tabs [data-t=${t}]`), vl = id => p.evaluate(id => { const v = vlans.vlans.find(v => v.id === id); return v && `${v.name} ${range(v.members & ~v.tagged)}/${range(v.tagged)}`; }, id);
@@ -52,9 +51,9 @@ await p.setInputFiles("#bfile", file); await settled(); const f2 = await p.evalu
 await p.setInputFiles("#bfile", file); await p.waitForFunction(() => /already has/.test(document.querySelector("#berr").textContent)); ok("second restore has nothing to do", true);
 ok("address fields locked with DHCP", await p.isDisabled("#aip")); await p.selectOption("#adhcp", "0"); await p.fill("#amask", "255.0.255.0"); await p.click("#aform .go"); await settled(); ok("bad mask explained", await err("#aerr", /mask is not valid/)); await p.fill("#amask", "255.255.255.0"); await p.click("#aform .go"); await settled(); ok("fixed address, same as before", !(await p.textContent("#aerr")) && (await p.inputValue("#adhcp")) === "0", await p.textContent("#aerr"));
 await p.screenshot({ path: out + "/backup.png", fullPage: true });
-ok("key never in a URL", !urls.some(u => u.includes(key))); await p.reload(); await p.waitForSelector("#app:not([hidden])"); ok("stays connected after reload", true); ok("same tab after reload", await p.isVisible("#fwl"));
+ok("key never in a URL", !urls.some(u => u.includes(key))); await p.reload(); await p.waitForSelector("#app:not([hidden])"); ok("stays connected after reload", true); await p.waitForFunction(() => /Build/.test(document.querySelector("#fwl").textContent)); ok("same tab after reload", await p.isVisible("#fwl") && !(await p.isVisible("#ports")));
 await p.click("#out"); ok("forget key", await p.isVisible("#login") && await p.evaluate(() => !sessionStorage.length && !localStorage.length)); await p.context().close();
-p = await page({ viewport: { width: 390, height: 800 }, colorScheme: "dark" }); await p.goto("file://" + homedir() + "/Projects/tplink-sg1024de-firmware/web/index.html");
+p = await page({ viewport: { width: 390, height: 800 }, colorScheme: "dark" }); await p.goto("file://" + root + "/web/index.html");
 await p.fill("#host", B.replace("http://", "")); await p.fill("#key", key); await p.click(".go"); await p.waitForSelector("#app:not([hidden])"); await p.waitForFunction(() => document.querySelectorAll("#macs tr").length === 2);
 ok("works from a local file", true); ok("no sideways page scroll on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.screenshot({ path: out + "/dark.png" }); for (const t of ["devices", "vlans", "settings", "system"]) { await tab(t); ok("no sideways scroll: " + t, await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); } await p.click(".jack >> nth=2"); await p.waitForTimeout(6000); ok("no sideways scroll: port", await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.screenshot({ path: out + "/dark-port.png", fullPage: true });
 ok("no browser errors", !errs.length, errs.join(" | ")); await b.close();

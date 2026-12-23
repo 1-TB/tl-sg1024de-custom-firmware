@@ -41,7 +41,7 @@ Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on p
 it). Without a `save` in time, the switch restarts with its last saved settings, so a change that cuts you off undoes
 itself. The restart interrupts the whole network for about a minute. `undoIn` shows the seconds left.
 
-While the timer runs, nothing is written to flash, including changes made on the stock pages. TP-Link's own setters
+While the timer runs, nothing is written to flash. TP-Link's own setters
 write flash on every change; `save_hook` in `src/api.c` holds that back.
 
 A port can have a limit in or a storm limit, not both: TP-Link's setters silently clear the other one, so the API
@@ -61,8 +61,8 @@ The nonce changes when the switch restarts and when more than 8 clients have use
 
 - Requests are authenticated; nothing is encrypted. Anyone who can capture the traffic can read the answers, and
   someone who can alter it can fake answers, take over a request they block, or change the web manager page.
-- The key is inside the firmware image. `api.key` and `build/build3.bin` are secrets, and the stock updater sends the
+- The key is inside the firmware image. `api.key` and every image in `build/` are secrets, and the stock updater sends the
   image unencrypted. A new key needs a new image.
-- State lives in RAM above the stack (0xBF01FA00). In the emulator the stock firmware never touches it; not yet confirmed on the switch.
+- State lives in RAM above the stack (0xBF01FA00). The stock firmware never touches it.
 
 Firmware updates: [UPDATES.md](UPDATES.md).
