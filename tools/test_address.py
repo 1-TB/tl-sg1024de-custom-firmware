@@ -24,6 +24,7 @@ OLD = ('10.99.0.27', '255.255.255.0', '10.99.0.1', 1); NEW = ('10.99.0.50', '255
 check('starts with DHCP', where() == OLD, where()); nonce = a.raw('/api/v1/hello')['nonce']
 if mode == 'doors':
     check('the web manager is the start page', status('/') == 200 and status('/ui') == 200)
+    import gzip; page = urllib.request.urlopen(a.base + '/ui', timeout=20).read(); src = (pathlib.Path(__file__).parent.parent / 'web/index.html').read_text(); check('web manager is served intact', gzip.decompress(page) == ''.join(l.strip() + '\n' for l in src.splitlines() if l.strip() and not l.startswith('// ')).encode())
     for p in ('/logon.cgi', '/PortSettingRpm.htm', '/MacTableRpm.htm?p=0', '/Menu.htm', '/httpupg.cgi?cmd=fw_upgrade', '/conf_restore.cgi', '/config_back.cgi', '/reset.cgi', '/reboot.cgi', '/help/IpSettingHelpRpm.htm', '/usr_account_set.cgi'): check('gone: ' + p, status(p) == 404 and status(p, b'x=1') == 404)
     for n in (80, 81, 300, 1000): q = '&'.join(f'a{i}=1' for i in range(n)); check(f'{n} parameters', status('/x?' + q) == 404 and status('/x', q.encode()) == 404)
     time.sleep(3); check('still the same start', a.raw('/api/v1/hello')['nonce'] == nonce); f = (pathlib.Path(__file__).parent.parent / os.environ['IMG']).read_bytes()

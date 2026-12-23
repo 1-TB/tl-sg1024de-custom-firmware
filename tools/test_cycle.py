@@ -28,6 +28,6 @@ while time.time() < end and not back:
     try: back = a.raw('/api/v1/hello')['nonce'] != old
     except OSError: pass
     time.sleep(0.4)
-a.nonce = None; p = port(7); check('after a restart the port is on', back and p['link'] == 1 and p['enabled'] == 1 and not p['cycling'], p); check('settings survived', settings() == before)
+a.nonce = None; wait_up(7, 5); p = port(7); check('after a restart the port is on', back and p['link'] == 1 and p['enabled'] == 1 and not p['cycling'], p); check('settings survived', settings() == before)
 a.post('port/cycle', port=1, seconds=1); check('works after a restart too', port(1)['link'] == 0 and wait_up(1, 8) is not None)
 sys.exit(bad > 0)

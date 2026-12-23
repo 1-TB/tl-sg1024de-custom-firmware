@@ -5,8 +5,9 @@ Reads are `GET /api/v1/<call>`, changes are `POST` with an empty body, both on p
 | Call | Answer |
 |---|---|
 | `hello` | API version, model and the current `nonce`. The only call without a signature. |
-| `system` | Name, MAC, addresses, firmware |
-| `ports` | Per port: state, link, speed, port VLAN, byte, packet and discard counters. `hw` is the chip's port number. |
+| `system` | Name, MAC, addresses, firmware, `uptime` in seconds |
+| `ports` | Per port: state, link, speed, port VLAN, byte, packet and discard counters. `rxErrors` adds up checksum errors, fragments and jabbers. `hw` is the chip's port number. |
+| `counters?port=1..24` | Error, collision and pause counters of one port. `rxSizes` and `txSizes` count packets by size: up to 64, 127, 255, 511, 1023, 1518 bytes, and larger. |
 | `vlans` | 802.1Q VLANs; `members` and `tagged` are bit masks, bit 0 = port 1 |
 | `macs?p=0..8` | One ninth of the MAC table. Match `hw` with `ports`. On the real switch a page takes about 0.9 s. |
 | `features` | LEDs, loop prevention, IGMP, mirroring, link groups, QoS mode; per port priority, limits and storm control |

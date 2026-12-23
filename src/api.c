@@ -36,7 +36,7 @@ static __attribute__((noinline)) u32 reg_read(int unit, u32 reg) { u32 v = 0; re
 /* State lives in the 2 KB above the stack top, which the stock firmware never uses. The bootloader's stack reaches down to 0xBF01FDC8, so stay below that.
    READY is a counter of the TDDP protocol, which build 2 turned off. Startup zeroes it, so every boot gets a new nonce. */
 #define CLIENTS 8
-struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending, cycle, cycle_end, until, mid[16], ticks, cycle_ticks; };   /* cycle_end, until: clock() values */
+struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending, cycle, cycle_end, until, mid[16], ticks, cycle_ticks, up, up_rest, up_last; };   /* cycle_end, until: clock() values */
 #define S ((volatile struct state *)0xBF01FA00)
 #define READY (*(volatile u32 *)0xBF013214)
 #define MAGIC 0x54505357u
@@ -48,7 +48,7 @@ struct state { u32 nonce[4]; struct { u32 id[2], n; } c[CLIENTS]; u32 pending, c
 #define CLOCK_START (*(volatile u32 *)0xBF013210)
 #define HZ 20000
 static __attribute__((noinline)) u32 clock(void) {
-    if (!CLOCK_START) { TIMER1[0] = 0x0FFFFFFF; TIMER1[3] = 0x10000; TIMER1[2] = 0x11002710; CLOCK_START = TIMER1[1] | 0x80000000; S->ticks = 0; }
+    if (!CLOCK_START) { TIMER1[0] = 0x0FFFFFFF; TIMER1[3] = 0x10000; TIMER1[2] = 0x11002710; CLOCK_START = TIMER1[1] | 0x80000000; S->ticks = S->up = S->up_rest = 0; S->up_last = TIMER1[1]; }
     return TIMER1[1] & 0x0FFFFFFF;
 }
 static u32 uptime(void) { u32 t = ((clock() - CLOCK_START) & 0x0FFFFFFF) / HZ; return t > S->ticks ? t : S->ticks; }      /* only valid for the first 3.7 hours */
@@ -169,7 +169,7 @@ static void system_info(out *o) {
     get_mac(e); str(o, ",\"mac\":\""); mac(o, e[0] << 8 | e[1], (u32)e[2] << 24 | e[3] << 16 | e[4] << 8 | e[5]);
     get_ip(a, m, g); str(o, "\",\"ip\":"); ip(o, a); str(o, ",\"mask\":"); ip(o, m); str(o, ",\"gateway\":"); ip(o, g); u32 d = 0; dhcp_get(&d); num(o, ",\"dhcp\":", !!d);
     for (int i = 0; i < 68; i++) t[i] = 0;
-    get_firmware(t); str(o, ",\"firmware\":"); quoted(o, t, 64); num(o, ",\"build\":", API_BUILD); num(o, ",\"ports\":", PORTS); ch(o, '}');
+    get_firmware(t); str(o, ",\"firmware\":"); quoted(o, t, 64); num(o, ",\"build\":", API_BUILD); num(o, ",\"ports\":", PORTS); num(o, ",\"uptime\":", S->up > S->ticks ? S->up : S->ticks); ch(o, '}');
 }
 static const struct { char name[8]; u8 bits; } SPEEDS[6] = { {"auto", 0xFC}, {"10half", 0x40}, {"10full", 0x20}, {"100half", 0x10}, {"100full", 8}, {"1000", 0x84} };
 static int speed_of(u32 cfg) { for (int i = 1; i < 6; i++) if ((cfg & 0xFC) == SPEEDS[i].bits) return i; return 0; }
@@ -199,8 +199,18 @@ static void ports(out *o) {
         counter(o, ",\"rxBytes\":", r); counter(o, ",\"txBytes\":", r + 8);
         num(o, ",\"rxUnicast\":", reg_read(0, r + 0x14)); num(o, ",\"rxMulticast\":", reg_read(0, r + 0x18)); num(o, ",\"rxBroadcast\":", reg_read(0, r + 0x1C));
         num(o, ",\"txUnicast\":", reg_read(0, r + 0x20)); num(o, ",\"txMulticast\":", reg_read(0, r + 0x24)); num(o, ",\"txBroadcast\":", reg_read(0, r + 0x28));
-        num(o, ",\"rxDiscards\":", reg_read(0, r + 0x10)); num(o, ",\"txDiscards\":", reg_read(0, r + 0x2C)); ch(o, '}');
+        num(o, ",\"rxDiscards\":", reg_read(0, r + 0x10)); num(o, ",\"txDiscards\":", reg_read(0, r + 0x2C));
+        num(o, ",\"rxErrors\":", reg_read(0, r + 0x60) + reg_read(0, r + 0x78) + reg_read(0, r + 0x7C)); ch(o, '}');      /* bad checksum, fragments, jabbers */
     }
+    str(o, "]}");
+}
+/* The chip's other counters of one port. Positions as in OpenWrt's rtl83xx driver. */
+static const struct { char name[16]; u8 at; } MIB[] = { {"crcErrors", 0x60}, {"fragments", 0x78}, {"jabbers", 0x7C}, {"symbolErrors", 0x44}, {"rxUndersize", 0x68}, {"rxOversize", 0x74},
+    {"collisions", 0x80}, {"lateCollisions", 0x3C}, {"rxPause", 0x4C}, {"txPause", 0x50} };
+static void counters(out *o, int port) {
+    u32 lp = 0, hp = 0; logical_port(&lp, port - 1); hw_port(lp, &hp); u32 r = 0x1200 + 256 * (hp & 31);
+    num(o, "{\"port\":", port); for (u32 i = 0; i < sizeof MIB / sizeof *MIB; i++) { str(o, ",\""); str(o, MIB[i].name); num(o, "\":", reg_read(0, r + MIB[i].at)); }
+    for (int t = 1; t >= 0; t--) { str(o, t ? ",\"rxSizes\":[" : "],\"txSizes\":["); for (int i = 0; i < 7; i++) num(o, i ? "," : "", reg_read(0, r + 0x84 + 4 * t + 8 * i)); }      /* up to 64, 127, 255, 511, 1023, 1518 bytes, more */
     str(o, "]}");
 }
 static void vlans(out *o) {
@@ -509,7 +519,7 @@ static int login_complete(u8 *conn) {
 #endif
 /* Called every second by the stock main loop, in place of the call at 0xBFC37B54. A new version that nobody confirms goes away by itself. */
 int trial_tick(void) {
-    clock(); S->ticks++;
+    u32 now = clock(); S->ticks++; S->up_rest += (now - S->up_last) & 0x0FFFFFFF; S->up_last = now; while (S->up_rest >= HZ) { S->up_rest -= HZ; S->up++; }
 #ifdef TEST_CRASH
     if (ON_TRIAL(ST) && uptime() >= 6) __asm__ volatile("break");      /* only in test images */
 #endif
@@ -604,6 +614,7 @@ __attribute__((section(".text.entry"))) int api_gate(u8 *conn) {
             else if (is(p, "vlans")) vlans(&o);
             else if (is(p, "macs") && p[4] == '?' && p[5] == 'p' && p[6] == '=' && p[7] >= '0' && p[7] <= '8' && p[8] == '&') macs(&o, p[7] - '0');
             else if (is(p, "features")) features(&o);
+            else if (is(p, "counters")) { int c = number(p, url + len - 67 - p, "port", 1, PORTS, 10); if (c < 0) str(&o, "{\"error\":\"port must be 1 to 24\"}"); else counters(&o, c); }
             else if (is(p, "update")) update_info(&o);
             else if (is(p, "crash")) crash_info(&o);
             else if (is(p, "update/blocks")) { int g = number(p, url + len - 67 - p, "page", 0, 13, 10); if (g < 0) str(&o, "{\"error\":\"page must be 0 to 13\"}"); else update_blocks(&o, g); }

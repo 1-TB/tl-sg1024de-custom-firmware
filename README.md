@@ -105,7 +105,7 @@ cable test, in the API ([docs/API.md](docs/API.md)) and the web manager. The pag
 - The web server's list of request parameters has 80 entries and no limit (stock bug). Both parsers now stay at entry 0.
 - `tools/build3.py 7 stock` keeps TP-Link's pages, for the comparison tests and as the way back to them. There is no upload page
   in the normal build, so any other image goes in with `tools/update.py`.
-- Tests: `tools/test_build3.sh 1` compares with the stock pages, `2` tests the image itself. `tools/test_address.py` moves the
+- Tests: `tools/test_build3.sh 1` compares with the stock pages, `2` tests the image itself, `3` the timers and the browser. `tools/test_address.py` moves the
   address; `EMU_ALIAS` lets the emulator follow it.
 - Space: `tools/build3.py` prints what is left, `tools/sizes.py` where it goes.
 
@@ -128,3 +128,15 @@ cable test, in the API ([docs/API.md](docs/API.md)) and the web manager. The pag
 - `cargo build --release --features slow --target-dir target-slow` builds an emulator about as slow as the switch. It reproduces the late
   port of build 8; `tools/test_busy.py` checks the timers under load.
 - Not done: running code through the CPU cache. The stock firmware never uses it.
+
+## Build 10: new web manager (on the switch since 2026-12-22)
+
+- The port panel stays on top and colors ports by link, VLAN or traffic. Below it are the tabs Ports, Devices, VLANs, Settings and System.
+- New in it: live traffic graph and packet counters per port, VLANs as a grid of ports, all non-default port settings at a glance, device
+  list as CSV, firmware state with keep, copy to the spare slot and go back, uptime and the last crash.
+- New in the API: `counters`, `rxErrors` in `ports`, `uptime` in `system`. Counter positions are from OpenWrt's rtl83xx driver.
+- The page may now use 52 KB instead of 14: it also replaces the first of TP-Link's old pages. Only TP-Link's page code (0xBFC3FA00 on) reads
+  that area, and nothing calls it any more. The `stock` test image keeps those pages and gets a stub instead of the web manager.
+- Checked on the real switch: on all linked ports the packet sizes add up to the packet counts. `rxOversize` counts normal full-size packets with a
+  VLAN tag (1522 bytes); build 10 calls them "too long", the source already has a better label for the next build.
+- `tools/ui-test/firmware.mjs` tests the firmware buttons; it needs a switch with a version on trial.

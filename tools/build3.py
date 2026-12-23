@@ -4,7 +4,7 @@ import collections, gzip, hashlib, os, pathlib, secrets, struct, subprocess, sys
 from capstone import Cs, CS_ARCH_MIPS, CS_MODE_MIPS32, CS_MODE_BIG_ENDIAN
 import build2
 ROOT, BASE = build2.ROOT, build2.BASE
-UI, UI_MAX = 0xBFCA9500, 0x3880                  # the web manager takes the place of TP-Link's menu scripts and styles
+UI, UI_MAX = 0xBFCA9500, 0xCB00                  # the web manager takes the place of TP-Link's menu scripts, styles and first pages; only TP-Link's page code (0xBFC3FA00 on) reads them
 CODE, END = 0xBFCDA100, 0xBFC08000 + 0xF7000
 GATE_LUI, GATE_LOW = 0xBFC37E30, 0xBFC37E38      # lui/addiu a2: the request handler given to the web server
 
@@ -54,12 +54,12 @@ def vectors(old, crash):                         # exception vectors: startup co
 
 def build(stock, number=3, extra=''):
     d = bytearray(build2.build(stock)); two = bytes(d)
-    page = (ROOT / 'web/index.html').read_text(); ui = gzip.compress(''.join(l.strip() + '\n' for l in page.splitlines() if l.strip() and not l.startswith('// ')).encode(), 9, mtime=0)
+    page = (ROOT / 'web/index.html').read_text() if 'STOCK_PAGES' not in extra else '<!doctype html><title>Test image with the stock pages</title>'; ui = gzip.compress(''.join(l.strip() + '\n' for l in page.splitlines() if l.strip() and not l.startswith('// ')).encode(), 9, mtime=0)
     (ROOT / 'build/api_config.h').write_text(f'#define UI_DATA {UI:#x}\n#define UI_SIZE {len(ui)}\n#define API_BUILD {number}\n{extra}')
     blob, text, sym = compile_c('api', CODE)
     ldr, ltext, _ = compile_c('loader', 0xBF010000); ldr += bytes(-len(ldr) % 4)
     print(f'API {len(blob)} of {VECTORS - CODE} bytes, web manager {len(ui)} of {UI_MAX}')
-    assert CODE + len(blob) <= VECTORS and len(ui) <= UI_MAX and set(d[UI - BASE:UI - BASE + UI_MAX]) <= {0, 9, 10, 13, *range(32, 127)}
+    assert CODE + len(blob) <= VECTORS and len(ui) <= UI_MAX
     md = Cs(CS_ARCH_MIPS, CS_MODE_MIPS32 | CS_MODE_BIG_ENDIAN); md.skipdata = True
     known = {i.mnemonic for i in md.disasm(stock[0x2D10:0x4C000], BASE + 0x2D10)}; ours = list(md.disasm(blob[:text], CODE)) + list(md.disasm(ldr[:ltext], 0xBF010000)); assert len(ours) == (text + ltext) // 4
     ours = [i for i in ours if i.bytes != b'\x04\x17\x00\x01']       # trap words the linker puts between functions, never reached

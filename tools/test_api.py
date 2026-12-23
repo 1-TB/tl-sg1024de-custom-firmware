@@ -23,7 +23,6 @@ old = a.sign('system'); before = a.raw('/api/v1/hello')['nonce']; a2 = [Api(B, k
 check('12 more clients all get in', all(x.get('system') == good for x in a2)); after = a.raw('/api/v1/hello')['nonce']
 check('client table overflow renews the nonce and kills old signatures', before != after and denied(a.raw(old))); check('first client recovers', a.get('system') == good)
 login = web('/'); check('stock pages still need a login', b'logonInfo' in login and b'logonInfo' in web('/PortSettingRpm.htm') and denied(json.loads(web('/api/v1/system', b'x=1'))))
-check('web manager is served intact', gzip.decompress(web('/ui')) == ''.join(l.strip() + '\n' for l in (ROOT / 'web/index.html').read_text().splitlines() if l.strip() and not l.startswith('// ')).encode())
 pw = re.search(r"^SWITCH_PASSWORD='(.*)'$", (ROOT.parent / 'tplink-unifi-bridge/.env').read_text(), re.M)[1]
 web('/logon.cgi', urllib.parse.urlencode({'username': 'admin', 'password': pw, 'cpassword': '', 'logon': 'Login'}).encode()); check('stock login still works', b'Menu.htm' in web('/'))
 arr = lambda t, k: [int(x, 0) for x in re.search(k + r':\[([^\]]*)\]', t)[1].split(',') if x.strip()]
@@ -38,6 +37,9 @@ speed = {0: (0, 0), 2: (10, 0), 3: (10, 1), 4: (100, 0), 5: (100, 1), 6: (1000, 
 ls = arr(st, 'link_status')[:24]; check(f'link and speed match the stock page ({sum(p["link"] for p in P)} linked)', [(p['speed'], p['fullDuplex']) for p in P] == [speed.get(x) for x in ls], (ls, [(p['speed'], p['fullDuplex']) for p in P]))
 ids, mem = arr(vl.replace('\n', ''), 'vids'), arr(vl.replace('\n', ''), 'tagMbrs'); un = arr(vl.replace('\n', ''), 'untagMbrs')
 check('VLANs match the stock page', V['enabled'] == 1 and [(v['id'], v['tagged'], v['members'] & ~v['tagged']) for v in V['vlans']] == list(zip(ids, mem, un)) and any(v['id'] == 20 and v['name'] == 'lab' for v in V['vlans']), (V, ids, mem, un))
+for n in (1, 4, 24):
+    c, q = a.get(f'counters?port={n}'), a.get('ports')['ports'][n - 1]; check(f'counters of port {n}', c['port'] == n and len(c) == 13 and len(c['rxSizes']) == len(c['txSizes']) == 7 and q['rxErrors'] == c['crcErrors'] + c['fragments'] + c['jabbers'], c)
+check('counters: bad port', all('error' in a.get('counters' + x) for x in ('', '?port=0', '?port=25'))); u0, t0 = a.get('system')['uptime'], time.time(); time.sleep(3); u1 = a.get('system')['uptime'] - u0; check('uptime counts', 0 < u1 < 60, u1)
 check('port VLANs match the stock page', [p['pvid'] for p in P] == arr(pv.replace('\n', ''), 'pvids')[:24] and P[2]['pvid'] == 20, ([p['pvid'] for p in P], pv[:600]))
 time.sleep(0.2); Q = a.get('ports')['ports']; check('byte counters rise on linked ports only', all((q['rxBytes'] > p['rxBytes']) == bool(p['link']) for p, q in zip(P, Q)))
 print('macs', a.macs()); sys.exit(bad > 0)

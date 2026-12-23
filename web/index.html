@@ -5,39 +5,49 @@
 <title>Switch manager</title>
 <link rel="icon" href="data:,">
 <style>
-:root{--bg:#eceef0;--panel:#fff;--ink:#1b2126;--dim:#5c6770;--line:#d5dade;--case:#2a3036;--jack:#14181b;--sel:#1f6feb;--fast:#2fbf62;--slow:#e8a020;--bad:#c0392b;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#14181b;--panel:#1d2226;--ink:#e4e8eb;--dim:#97a2ab;--line:#30373d;--case:#2a3036;--jack:#0c0f11;--sel:#6aa5ff;--bad:#ff7a6b}}
+:root{--bg:#e9ecee;--panel:#fbfcfc;--ink:#18211f;--dim:#586662;--line:#d3dad8;--case:#262c2f;--jack:#121618;--sel:#0b6e75;--onsel:#fff;--fast:#35c46a;--slow:#eda52a;--bad:#b3372b;--in:#0b7f88;--out:#b9641a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#111516;--panel:#1a1f21;--ink:#e3e9e7;--dim:#94a29e;--line:#2d3538;--case:#23292c;--jack:#0b0e0f;--sel:#5cc4cb;--onsel:#06191b;--bad:#ff8674;--in:#5cc4cb;--out:#eb9a55}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
-main,header{max-width:1120px;margin:0 auto;padding:0 20px}
-header{display:flex;flex-wrap:wrap;gap:4px 20px;align-items:baseline;padding-top:24px;padding-bottom:14px}
-h1{font-size:21px;margin:0}h2{font-size:16px;margin:0}
+main,header{max-width:1180px;margin:0 auto;padding:0 20px}
+header{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;padding-top:20px;padding-bottom:14px}
+h1{font-size:22px;margin:0}h2{font-size:16px;margin:0}h3{font-size:14px;margin:0 0 8px}
 .dim{color:var(--dim)}.grow{flex:1}
-button,input{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 12px}
-button{cursor:pointer}button:hover:not(:disabled){border-color:var(--dim)}button:disabled{opacity:.55;cursor:default}
-.go{background:var(--sel);border-color:var(--sel);color:#fff}@media(prefers-color-scheme:dark){.go{color:#0c0f11}}
+button,input{font:inherit;color:inherit}button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}button:hover{border-color:var(--dim)}button:disabled{opacity:.55;cursor:default}
+input:not([type=checkbox]){background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 10px;min-width:0}input:disabled{opacity:.6}
+.go,.go:hover{background:var(--sel);border-color:var(--sel);color:var(--onsel)}
 :focus-visible{outline:2px solid var(--sel);outline-offset:2px}
-section{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:18px;overflow:hidden}
-.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px;overflow:hidden}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}.bar:last-child{border-bottom:0}
 .wide{overflow-x:auto}
-#face{background:var(--case);padding:16px;overflow-x:auto}
+#face{background:var(--case);color:#c6d0cd;padding:16px;overflow-x:auto}
 #jacks{display:grid;grid-template:repeat(2,auto)/repeat(12,minmax(46px,1fr));grid-auto-flow:column;gap:6px;min-width:620px}
-.jack{background:var(--jack);border:2px solid transparent;color:#aeb8c0;border-radius:5px;padding:7px 4px;display:flex;justify-content:center;align-items:center;gap:7px;font-variant-numeric:tabular-nums}
-.jack i,.key i{width:9px;height:9px;border-radius:50%;background:#454e56;display:inline-block}
-.jack.up{color:#fff}.up i,.key .f{background:var(--fast)}.up.slow i,.key .s{background:var(--slow)}.jack.off{text-decoration:line-through}.jack[aria-pressed=true]{border-color:#8fbcff}
-.key{display:flex;gap:18px;flex-wrap:wrap;color:#c3ccd3;font-size:13px;margin-top:12px}.key span{display:flex;gap:6px;align-items:center}
+#jacks :is(button:nth-child(12n+11),button:nth-child(12n+12)):not(:nth-last-child(-n+2)){margin-right:10px}
+.jack{background:var(--jack);border:2px solid transparent;color:#84918d;border-radius:5px;padding:6px 8px 7px;text-align:left;font-variant-numeric:tabular-nums}.jack:hover{border-color:#5c6a66}
+.jack i{display:block;height:4px;border-radius:2px;margin-top:5px;background:linear-gradient(90deg,var(--c,transparent) var(--w,100%),#343d40 0)}
+.jack.up{color:#fff}.jack.off{text-decoration:line-through}.jack[aria-pressed=true]{border-color:#7fd6dc}#face :focus-visible{outline-color:#7fd6dc}
+.key{display:flex;gap:8px 16px;flex-wrap:wrap;align-items:center;font-size:13px;margin-top:14px;min-height:28px}.key span{display:flex;gap:6px;align-items:center}.key span i{width:14px;height:4px;border-radius:2px}
+.seg{display:flex;border:1px solid #4a5558;border-radius:6px;overflow:hidden}.seg button{background:none;border:0;border-radius:0;padding:3px 11px;color:inherit}.seg button[aria-pressed=true]{background:#e6eceb;color:#18211f}
+nav{display:flex;gap:4px;overflow-x:auto;margin-bottom:12px;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:8px 14px;color:var(--dim)}nav button[aria-selected=true]{color:var(--ink);border-color:var(--sel);font-weight:600}nav :focus-visible{outline-offset:-3px}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
-th{font-weight:500;color:var(--dim);font-size:13px;text-align:left}th,td{padding:7px 16px;white-space:nowrap}tbody tr{border-top:1px solid var(--line)}
+th{font-weight:500;color:var(--dim);font-size:13px;text-align:left}th,td{padding:7px 14px;white-space:nowrap}tbody tr{border-top:1px solid var(--line)}
+.pick tr{cursor:pointer}.pick tr:hover{background:color-mix(in srgb,var(--sel) 9%,transparent)}.quiet{color:var(--dim)}
 .n{text-align:right}.mono{font-family:ui-monospace,monospace;font-size:14px}.empty{padding:16px;color:var(--dim);margin:0}
-tr.sel{background:color-mix(in srgb,var(--sel) 13%,transparent)}
 #login{max-width:430px;margin:9vh auto;padding:22px}#login form{display:grid;gap:12px;margin-top:14px}#login label.f{display:grid;gap:4px}
 .err{color:var(--bad)}select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 8px}
-form.edit{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end;padding:14px 16px;border-bottom:1px solid var(--line)}form.edit label.f{display:grid;gap:4px}form.edit label.c{padding:8px 0}form.edit .all{flex-basis:100%;margin:0}
+form.edit{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end;padding:14px 16px;border-top:1px solid var(--line)}.bar+form.edit{border-top:0}form.edit label.f{display:grid;gap:4px}form.edit label.c{padding:8px 0}form.edit .all{flex-basis:100%;margin:0}
 #cells{flex-basis:100%;display:grid;grid-template:repeat(2,auto)/repeat(12,minmax(46px,1fr));grid-auto-flow:column;gap:6px;overflow-x:auto;padding:2px}#cells button{padding:7px 2px;font-variant-numeric:tabular-nums}
-.U{background:var(--sel)!important;border-color:var(--sel);color:#fff}@media(prefers-color-scheme:dark){.U{color:#0c0f11}}.T{border:2px dashed var(--sel);padding:6px 1px!important}
-#pending{position:sticky;top:0;z-index:2;background:#fff3d6;color:#3d2c00;border-bottom:1px solid #e8c56a}#pending div{max-width:1120px;margin:0 auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}#pending button{background:#fff;color:#3d2c00;border-color:#c9a03a}#pending #save{background:#3d2c00;color:#fff}
-.f input[size]{max-width:100%}#work{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:3;background:var(--case);color:#fff;border-radius:8px;padding:10px 20px;box-shadow:0 3px 14px #0006}fieldset{border:0;margin:0;padding:0;display:flex;gap:12px;align-items:center}legend{float:left;margin-right:12px}
-td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
+.U{background:var(--sel)!important;border-color:var(--sel);color:var(--onsel)}.T{box-shadow:inset 0 0 0 2px var(--sel)}
+#vtable th.p,#vtable td.p{padding:3px 2px;text-align:center;min-width:27px;font-size:13px}#vtable td.p b{display:block;min-width:26px;border-radius:4px;line-height:24px;font-weight:600;min-height:24px}#vtable td.p:nth-child(12n+2){padding-right:9px}
+#detail{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);border-bottom:1px solid var(--line)}#detail>div{padding:14px 16px}#detail>div+div{border-left:1px solid var(--line)}
+#graph{display:block;width:100%;height:150px}#graph path{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}#graph line{stroke:var(--line);vector-effect:non-scaling-stroke}
+.lg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;margin-bottom:6px}.lg i{display:inline-block;width:14px;height:3px;margin-right:6px;vertical-align:middle}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 18px;margin:0;font-variant-numeric:tabular-nums}dt{color:var(--dim)}dd{margin:0;overflow-wrap:anywhere}#sizes td,#sizes th{padding:3px 8px}#sizes td:first-child,#sizes th:first-child{padding-left:0}
+@media(max-width:800px){#detail{grid-template-columns:minmax(0,1fr)}#detail>div+div{border-left:0;border-top:1px solid var(--line)}main,header{padding-left:12px;padding-right:12px}}
+#pending{position:sticky;top:0;z-index:2;background:#fff0cc;color:#3d2c00;border-bottom:1px solid #e0b94f}#pending div{max-width:1180px;margin:0 auto;padding:10px 20px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}#pending button{background:#fff;color:#3d2c00;border-color:#c9a03a}#pending #save{background:#3d2c00;color:#fff}
+.f input[size]{max-width:100%}#work{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:3;background:var(--case);color:#fff;border-radius:8px;padding:10px 20px;box-shadow:0 3px 14px #0006}fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}legend{float:left;margin-right:12px}
+#legend{gap:6px 14px!important;flex-wrap:wrap}td i.sw{display:inline-block;width:14px;height:4px;border-radius:2px;margin-right:9px;vertical-align:middle}#ports td:last-child{white-space:normal;min-width:130px}#sizes{width:100%}#sizes i{display:block;height:6px;border-radius:3px;background:var(--sel)}td .small{padding:3px 10px;margin-left:6px}#status:empty,.err:empty{display:none}#fw{padding:14px 16px}
 </style>
 <section id="login" hidden>
   <h1>Switch manager</h1>
@@ -54,8 +64,13 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
 <div id="pending" role="status" hidden><div><span class="grow" id="pendtext"></span><button id="save">Keep changes</button><button id="undo">Undo and restart</button></div></div>
 <header><h1 id="name"></h1><span class="dim" id="about"></span><span class="grow"></span><span class="dim" id="status" role="status"></span><button id="out">Forget key</button></header>
 <main>
-  <section><div id="face"><div id="jacks"></div><div class="key"><span><i class="f"></i>1 Gbps</span><span><i class="s"></i>10 or 100 Mbps</span><span><i></i>No link</span><span id="total"></span></div></div></section>
-  <section><div class="bar"><h2 id="ptitle">Ports</h2><button id="all" hidden>Show all ports</button><span class="dim" id="phint">Select a port above to change it.</span></div>
+  <section><div id="face"><div id="jacks"></div><div class="key"><div class="seg" id="modes" role="group" aria-label="Color ports by"><button data-m="link">Link</button><button data-m="vlan">VLAN</button><button data-m="load">Traffic</button></div><span id="legend"></span><span class="grow"></span><span id="total"></span></div></div></section>
+  <nav role="tablist" id="tabs"><button role="tab" data-t="ports">Ports</button><button role="tab" data-t="devices">Devices</button><button role="tab" data-t="vlans">VLANs</button><button role="tab" data-t="settings">Settings</button><button role="tab" data-t="system">System</button></nav>
+  <div data-tab="ports">
+  <section><div class="bar"><h2 id="ptitle">Ports</h2><span class="dim" id="phint">Select a port to see its traffic and change it.</span><span class="grow"></span><button id="all" hidden>Show all ports</button></div>
+    <div id="detail" hidden><div><div class="lg"><span><i style="background:var(--in)"></i>In <b id="gin"></b></span><span><i style="background:var(--out)"></i>Out <b id="gout"></b></span><span class="grow"></span><span class="dim" id="gmax"></span></div>
+      <svg id="graph" viewBox="0 0 600 150" preserveAspectRatio="none" role="img" aria-label="Traffic since this page was opened"><line x1="0" x2="600" y1="149" y2="149"/><line x1="0" x2="600" y1="75" y2="75"/><line x1="0" x2="600" y1="1" y2="1"/><path id="pin" stroke="var(--in)"/><path id="pout" stroke="var(--out)"/></svg><div class="dim lg" style="margin:4px 0 0"><span id="gspan"></span></div></div>
+      <div><dl id="facts"></dl></div></div>
     <form class="edit" id="pform" hidden><label class="c"><input type="checkbox" id="pon"> Port enabled</label>
       <label class="f">Speed<select id="pspeed"><option value="auto">Automatic<option value="1000">1 Gbps<option value="100full">100 Mbps, full duplex<option value="100half">100 Mbps, half duplex<option value="10full">10 Mbps, full duplex<option value="10half">10 Mbps, half duplex</select></label>
       <label class="c"><input type="checkbox" id="pflow"> Flow control</label><button class="go">Apply</button><button type="button" id="pcycle">Restart port</button><button type="button" id="cable">Test cable</button><span class="err" role="alert" id="perr"></span><span class="dim" role="status" id="cout"></span></form>
@@ -63,14 +78,18 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
       <label class="f">Limit in, Mbps<input id="qin" inputmode="decimal" size="8" placeholder="No limit"></label><label class="f">Limit out, Mbps<input id="qout" inputmode="decimal" size="8" placeholder="No limit"></label>
       <label class="f">Storm limit, Mbps<input id="qstorm" inputmode="decimal" size="8" placeholder="Off"></label><fieldset><legend class="dim">Storm limit for</legend><label><input type="checkbox" id="st4"> Broadcast</label><label><input type="checkbox" id="st2"> Multicast</label><label><input type="checkbox" id="st1"> Unknown unicast</label></fieldset>
       <button class="go">Apply</button><span class="err" role="alert" id="qerr"></span></form>
-    <div class="wide"><table><thead><tr><th>Port<th>Link<th class="n">In now<th class="n">Out now<th class="n">Received<th class="n">Sent<th class="n">Dropped<th class="n">Port VLAN<th class="n">Devices</thead><tbody id="ports"></tbody></table></div></section>
-  <section><div class="bar"><h2 id="dtitle">Devices</h2><span class="grow"></span><input id="find" type="search" placeholder="Filter by MAC address" aria-label="Filter by MAC address"><button id="scan">Refresh devices</button></div>
+    <div class="wide" id="plist"><table><thead><tr><th>Port<th>Link<th class="n">In now<th class="n">Out now<th class="n">Received<th class="n">Sent<th class="n">Dropped<th class="n">Errors<th class="n">VLAN<th class="n">Devices<th>Settings</thead><tbody id="ports" class="pick"></tbody></table></div></section>
+  <section id="counts" hidden><div class="bar"><h2>Packet counters</h2><span class="dim">Since the switch started</span></div><div id="detail2" class="bar" style="gap:16px 48px;align-items:start"><dl id="cnt"></dl><div style="flex:1 1 300px"><table id="sizes"><thead><tr><th>Packet size<th class="n">In<th class="n">Out<th style="width:45%">Share of all packets</thead><tbody></tbody></table></div></div></section>
+  </div><div data-tab="devices">
+  <section><div class="bar"><h2 id="dtitle">Devices</h2><span class="grow"></span><input id="find" type="search" placeholder="Filter by MAC address" aria-label="Filter by MAC address"><button id="csv">Export as CSV</button><button id="scan">Refresh devices</button></div>
     <div class="wide"><table><thead><tr><th>MAC address<th>Port<th>VLAN<th>Type</thead><tbody id="macs"></tbody></table></div><p class="empty" id="nomacs"></p></section>
-  <section><div class="bar"><h2>VLANs</h2><span class="grow"></span><button id="vadd">Add VLAN</button><button id="vmode"></button></div>
+  </div><div data-tab="vlans">
+  <section><div class="bar"><h2>VLANs</h2><span class="dim" id="vkey"><b>U</b> untagged, <b>T</b> tagged</span><span class="grow"></span><button id="vadd">Add VLAN</button><button id="vmode"></button></div>
     <form class="edit" id="vform" hidden><label class="f">ID<input id="vid" inputmode="numeric" size="5" required></label><label class="f">Name<input id="vname" maxlength="14" size="16" required></label>
       <button class="go">Apply</button><button type="button" id="vcancel">Cancel</button><span class="err" role="alert" id="verr"></span>
       <p class="dim all">Click a port to switch between not in this VLAN, <b>U</b> untagged and <b>T</b> tagged. An untagged port leaves its previous untagged VLAN. An untagged port you remove goes back to VLAN 1.</p><div id="cells"></div></form>
-    <div class="wide"><table id="vtable"><thead><tr><th>ID<th>Name<th>Untagged ports<th>Tagged ports<th></thead><tbody id="vlans"></tbody></table></div><p class="err" role="alert" id="verr2" style="padding:0 16px"></p><p class="empty" id="novlans"></p></section>
+    <div class="wide"><table id="vtable"><thead id="vhead"></thead><tbody id="vlans"></tbody></table></div><p class="err" role="alert" id="verr2" style="padding:0 16px"></p><p class="empty" id="novlans"></p></section>
+  </div><div data-tab="settings">
   <section><div class="bar"><h2>Switch settings</h2></div><form class="edit" id="sform"><label class="f">Name<input id="sname" maxlength="32" size="22" required></label>
     <label class="f">Prioritize traffic by<select id="sqos"><option value="0">Port<option value="1">802.1P tag<option value="2">DSCP and 802.1P tag</select></label>
     <label class="c"><input type="checkbox" id="sloop"> Loop prevention</label><label class="c"><input type="checkbox" id="sigmp"> IGMP snooping</label><label class="c"><input type="checkbox" id="ssup"> IGMP report suppression</label><label class="c"><input type="checkbox" id="sled"> Port LEDs</label>
@@ -78,9 +97,12 @@ td .small{padding:3px 10px;margin-left:6px}#status:empty{display:none}
   <section><div class="bar"><h2>Port mirroring</h2><span class="dim">Copies traffic to one port, for example to a computer running Wireshark.</span></div><form class="edit" id="mform"><label class="f">Copy to<select id="mto"><option value="0">Off</select></label>
     <label class="f">Traffic coming in on ports<input id="min" size="18" placeholder="1-4, 7"></label><label class="f">Traffic going out on ports<input id="mout" size="18" placeholder="1-4, 7"></label><button class="go">Apply</button><span class="err" role="alert" id="merr"></span></form></section>
   <section><div class="bar"><h2>Link groups</h2><span class="dim">Joins 2 to 4 ports into one faster link. Set up both ends as a static group before you connect the extra cables, or you create a loop.</span></div><form class="edit" id="gform"><button class="go">Apply</button><span class="err" role="alert" id="gerr"></span></form></section>
+  </div><div data-tab="system">
+  <section><div class="bar"><h2>Firmware</h2></div><div id="fw"><dl id="fwl"></dl></div><div class="bar" id="fbar" style="border-top:1px solid var(--line)"><button id="fkeep" class="go">Keep this version</button><button id="fcopy">Copy running version to the spare slot</button><button id="fback">Go back to the spare version</button><span class="err" role="alert" id="ferr"></span></div></section>
   <section><div class="bar"><h2>Switch address</h2></div><form class="edit" id="aform"><label class="f">Address<select id="adhcp"><option value="1">Automatic (DHCP)<option value="0">Fixed</select></label>
     <label class="f">IP address<input id="aip" size="15"></label><label class="f">Subnet mask<input id="amask" size="15"></label><label class="f">Gateway<input id="agw" size="15"></label><button class="go">Apply</button><span class="err" role="alert" id="aerr"></span></form></section>
   <section><div class="bar"><h2>Backup and restart</h2></div><div class="bar" style="border:0"><button id="bsave">Save settings to a file</button><button id="bload">Restore from a file</button><input type="file" id="bfile" accept=".json" hidden><button id="breset">Factory reset</button><button id="brestart">Restart</button><span class="err" role="alert" id="berr"></span></div></section>
+  </div>
 </main></div>
 <script>
 "use strict";
@@ -111,24 +133,64 @@ const rate=n=>{n*=8;const u=["bps","Kbps","Mbps","Gbps"];let i=0;while(n>=1000&&
 function row(cells,cls){const r=document.createElement("tr");if(cls)r.className=cls;for(const[t,c]of cells){const d=document.createElement("td");d.textContent=t;if(c)d.className=c;r.append(d)}return r}
 const range=m=>{const o=[];for(let i=0;i<24;i++)if(m>>i&1){let j=i;while(m>>j+1&1&&j<23)j++;o.push(i===j?i+1:`${i+1}-${j+1}`);i=j}return o.join(", ")||"None"};
 const link=p=>!p.enabled?"Disabled":!p.link?"No link":(p.speed===1000?"1 Gbps":p.speed+" Mbps")+(p.fullDuplex?"":", half duplex");
-function draw(){
-  const on=(m,p)=>m.hw===p.hw, jacks=$("jacks");
-  if(!jacks.children.length)ports.forEach(p=>{const b=document.createElement("button");b.append(document.createElement("i"),String(p.port));b.onclick=()=>{sel=sel===p.port?0:p.port;fillPort();draw()};jacks.append(b)});
-  ports.forEach((p,i)=>{const b=jacks.children[i];b.className="jack"+(p.link?" up":"")+(p.link&&p.speed<1000?" slow":"")+(p.enabled?"":" off");b.setAttribute("aria-pressed",sel===p.port);b.setAttribute("aria-label",`Port ${p.port}, ${link(p)}`)});
-  $("total").textContent=`${ports.filter(p=>p.link).length} of ${ports.length} ports linked`;
-  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;$("phint").hidden=!!sel;$("pform").hidden=$("qform").hidden=!sel;
-  $("ports").replaceChildren(...ports.filter(p=>!sel||p.port===sel).map(p=>row([[p.port],[link(p)],[p.inRate==null?"–":rate(p.inRate),"n"],[p.outRate==null?"–":rate(p.outRate),"n"],[size(p.rxBytes),"n"],[size(p.txBytes),"n"],[(p.rxDiscards+p.txDiscards).toLocaleString(),"n"],[p.pvid||"–","n"],[macs?macs.filter(m=>on(m,p)).length:"–","n"]])));
-  const q=$("find").value.toLowerCase().replace(/[^0-9a-f]/g,""),port=m=>ports.find(p=>on(m,p))?.port,list=(macs||[]).filter(m=>(!sel||port(m)===sel)&&m.mac.replaceAll(":","").includes(q)).sort((a,b)=>(port(a)||99)-(port(b)||99)||a.mac.localeCompare(b.mac));
-  $("dtitle").textContent=sel?`Devices on port ${sel}`:"Devices";
-  $("macs").replaceChildren(...list.map(m=>row([[m.mac,"mono"],[port(m)??"Switch"],[m.vlan||"–"],[m.static?"Static":"Learned"]])));
-  $("nomacs").hidden=!!list.length;$("nomacs").textContent=!macs?"Reading the device table…":macs.length?"No devices match.":"The switch has not learned any devices yet.";
-  if(vlans){$("vtable").hidden=!vlans.vlans.length;$("vlans").replaceChildren(...vlans.vlans.map(v=>row([[v.id],[v.name||"–"],[range(v.members&~v.tagged)],[range(v.tagged)],["","n"]])));$("vlans").querySelectorAll("tr").forEach((tr,i)=>{const v=vlans.vlans[i];const add=(t,f)=>{const b=document.createElement("button");b.className="small";b.textContent=t;b.setAttribute("aria-label",`${t} VLAN ${v.id}`);b.onclick=f;tr.lastChild.append(b)};add("Edit",()=>openVlan(v));if(v.id>1)add("Delete",()=>removeVlan(v))});$("vadd").hidden=!vlans.enabled;$("vmode").textContent=vlans.enabled?"Turn off VLANs":"Turn on VLANs";
-    $("novlans").hidden=!!vlans.vlans.length;$("novlans").textContent=vlans.enabled?"No VLANs are set up.":"802.1Q VLANs are turned off. All ports share one network."}
-}
+const VC=["#4aa3ff","#f2a33a","#5fd38a","#e57bd0","#b69cff","#ff8370","#45cfc9","#d6cf4b"],vcolor=id=>{const i=(vlans?.vlans||[]).findIndex(v=>v.id===id);return i<0?"#7b8885":VC[i%8]};
+let mode="link",view="ports",hist={},cnt=null,fw=null,crash=null;
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e},port=m=>ports.find(p=>p.hw===m.hw)?.port;
+const facts=(id,rows)=>$(id).replaceChildren(...rows.flatMap(([k,v])=>[el("dt","",k),el("dd","",v)]));
+const span=s=>s<60?s+" s":s<3600?Math.floor(s/60)+" min":s<86400?`${Math.floor(s/3600)} h ${Math.floor(s%3600/60)} min`:`${Math.floor(s/86400)} days ${Math.floor(s%86400/3600)} h`;
+// What is set on a port besides the defaults, in a few words.
+function extras(p){if(!feat)return"";const f=feat.ports[p.port-1],b=bit(p.port),o=[],M=k=>mbps(k)+" Mbps";if(p.speedSetting!=="auto")o.push("Fixed speed");if(p.flowControl)o.push("Flow control");if(f.priority>1)o.push("Priority "+f.priority);if(f.limitIn)o.push("In max "+M(f.limitIn));if(f.limitOut)o.push("Out max "+M(f.limitOut));if(f.stormRate)o.push("Storm limit "+M(f.stormRate));
+  feat.groups.forEach((g,i)=>{if(g&b)o.push("Group "+(i+1))});if(feat.mirrorTo===p.port)o.push("Mirror target");else if((feat.mirrorIn|feat.mirrorOut)&b&&feat.mirrorTo)o.push("Mirrored");return o.join(", ")}
+function drawFace(){const jacks=$("jacks"),load=p=>p.link&&p.inRate!=null?Math.max(p.inRate,p.outRate)*8/(p.speed*1e6):0;
+  if(!jacks.children.length)ports.forEach(p=>{const b=document.createElement("button");b.append(String(p.port),document.createElement("i"));b.onclick=()=>pick(sel===p.port&&view==="ports"?0:p.port);jacks.append(b)});
+  ports.forEach((p,i)=>{const b=jacks.children[i],l=load(p),c=mode==="vlan"?vcolor(p.pvid):mode==="load"?(l>.7?"var(--bad)":"var(--fast)"):p.speed<1000?"var(--slow)":"var(--fast)";b.className="jack"+(p.link?" up":"")+(p.link&&p.speed<1000?" slow":"")+(p.enabled?"":" off");
+    b.style.setProperty("--c",p.link||mode==="vlan"?c:"transparent");b.style.setProperty("--w",mode==="load"?(l>0?Math.max(4,Math.min(100,Math.sqrt(l)*100)):0)+"%":"100%");b.style.opacity=mode==="vlan"&&!p.link?.55:1;
+    b.setAttribute("aria-pressed",sel===p.port);b.setAttribute("aria-label",`Port ${p.port}, ${link(p)}${mode==="vlan"&&p.pvid?", VLAN "+p.pvid:mode==="load"&&p.link?", "+(l*100).toFixed(l<.1?1:0)+"% busy":""}`);b.title=b.getAttribute("aria-label")});
+  const k=mode==="link"?[["1 Gbps","var(--fast)"],["10 or 100 Mbps","var(--slow)"],["No link","#343d40"]]:mode==="load"?[["Busier direction, as a share of the link speed","var(--fast)"],["Over 70%","var(--bad)"]]:vlans?.enabled?vlans.vlans.map(v=>[`${v.id} ${v.name}`,vcolor(v.id)]):[["VLANs are turned off","#7b8885"]];
+  $("legend").replaceChildren(...k.map(([t,c])=>{const s=el("span"),i=el("i");i.style.background=c;s.append(i,t);return s}));document.querySelectorAll("#modes button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.m===mode));
+  const up=ports.filter(p=>p.link),sum=up.reduce((a,p)=>a+(p.inRate||0),0);$("total").textContent=`${up.length} of ${ports.length} ports linked`+(up.some(p=>p.inRate!=null)?`, ${rate(sum)} through the switch`:"")}
+function drawPort(){const p=ports[sel-1],h=hist[sel]||[],max=Math.max(1e3,...h.map(x=>Math.max(x[1],x[2])))*1.08,t1=h.at(-1)?.[0]||0,len=Math.max(60000,t1-(h[0]?.[0]||0)),line=n=>h.map((x,i)=>(i?"L":"M")+(600-(t1-x[0])/len*600).toFixed(1)+" "+(149-x[n]/max*148).toFixed(1)).join("");
+  $("pin").setAttribute("d",line(1));$("pout").setAttribute("d",line(2));$("gin").textContent=p.inRate==null?"–":rate(p.inRate);$("gout").textContent=p.outRate==null?"–":rate(p.outRate);$("gmax").textContent=h.length>1?"Top line: "+rate(max):"";$("gspan").textContent=h.length>1?"Last "+span(Math.round((t1-h[0][0])/1000)):"Collecting data…";
+  const own=vlans?.vlans.filter(v=>v.members>>sel-1&1)||[],tag=own.filter(v=>v.tagged>>sel-1&1),un=own.filter(v=>!(v.tagged>>sel-1&1)),names=l=>l.map(v=>`${v.id} ${v.name}`).join(", ")||"None",dev=(macs||[]).filter(m=>port(m)===sel);
+  facts("facts",[["Link",link(p)],...(vlans?.enabled?[["Untagged VLAN",names(un)],["Tagged VLANs",names(tag)]]:[["VLANs","Turned off"]]),["Devices",macs?dev.length?dev.slice(0,4).map(m=>m.mac).join(", ")+(dev.length>4?` and ${dev.length-4} more`:""):"None":"–"],["Received",size(p.rxBytes)],["Sent",size(p.txBytes)],["Other settings",extras(p)||"Defaults"]]);
+  const c=cnt?.port===sel?cnt:null,n=x=>x.toLocaleString();$("counts").hidden=!c;if(!c)return;
+  facts("cnt",[["Unicast in / out",n(p.rxUnicast)+" / "+n(p.txUnicast)],["Multicast in / out",n(p.rxMulticast)+" / "+n(p.txMulticast)],["Broadcast in / out",n(p.rxBroadcast)+" / "+n(p.txBroadcast)],["Dropped in / out",n(p.rxDiscards)+" / "+n(p.txDiscards)],["Checksum errors",n(c.crcErrors)],["Signal errors",n(c.symbolErrors)],["Fragments, jabbers",n(c.fragments)+", "+n(c.jabbers)],["Too short",n(c.rxUndersize)],["Over 1518 bytes (normal with VLAN tags)",n(c.rxOversize)],["Collisions, late",n(c.collisions)+", "+n(c.lateCollisions)],["Pause frames in / out",n(c.rxPause)+" / "+n(c.txPause)]]);
+  $("sizes").tBodies[0].replaceChildren(...["Up to 64 bytes","65 to 127","128 to 255","256 to 511","512 to 1023","1024 to 1518","Larger"].map((t,i)=>{const tr=row([[t],[n(c.rxSizes[i]),"n"],[n(c.txSizes[i]),"n"],[""]]),b=el("i"),all=[...c.rxSizes,...c.txSizes].reduce((a,x)=>a+x,0);b.style.width=(all?(c.rxSizes[i]+c.txSizes[i])/all*100:0)+"%";tr.lastChild.append(b);return tr}))}
+function drawVlans(){if(!vlans)return;const on=vlans.vlans.length;$("vtable").hidden=!on;$("vkey").hidden=!on;$("vadd").hidden=!vlans.enabled;$("vmode").textContent=vlans.enabled?"Turn off VLANs":"Turn on VLANs";$("novlans").hidden=!!on;$("novlans").textContent=vlans.enabled?"No VLANs are set up.":"802.1Q VLANs are turned off. All ports share one network.";if(!on)return;
+  const head=el("tr");for(const[t,c]of[["ID"],["Name"],...ports.map(p=>[p.port,"p"]),[""]])head.append(el("th",c,t));$("vhead").replaceChildren(head);
+  $("vlans").replaceChildren(...vlans.vlans.map(v=>{const tr=row([[v.id],[v.name||"–"]]);const sw=el("i","sw");sw.style.background=vcolor(v.id);tr.firstChild.prepend(sw);ports.forEach((p,i)=>{const s=!(v.members>>i&1)?"":v.tagged>>i&1?"T":"U",d=el("td","p"),b=el("b",s,s);d.title=`Port ${p.port}: ${s==="U"?"untagged":s?"tagged":"not in VLAN "+v.id}`;d.append(b);tr.append(d)});const last=el("td","n");tr.append(last);
+    const add=(t,f)=>{const b=el("button","small",t);b.setAttribute("aria-label",`${t} VLAN ${v.id}`);b.onclick=f;last.append(b)};add("Edit",()=>openVlan(v));if(v.id>1)add("Delete",()=>removeVlan(v));return tr}))}
+const shown=()=>{const q=$("find").value.toLowerCase().replace(/[^0-9a-f]/g,"");return(macs||[]).filter(m=>m.mac.replaceAll(":","").includes(q)).sort((a,b)=>(port(a)||99)-(port(b)||99)||a.mac.localeCompare(b.mac))};
+const vname=id=>{const v=vlans?.vlans.find(v=>v.id===id);return id?v?`${id} ${v.name}`:String(id):"–"},kind=m=>m.static?"Static":parseInt(m.mac[1],16)&2?"Learned, private address":"Learned";
+function draw(){drawFace();document.querySelectorAll("[data-tab]").forEach(d=>d.hidden=d.dataset.tab!==view);document.querySelectorAll("#tabs button").forEach(b=>{const on=b.dataset.t===view;b.setAttribute("aria-selected",on);b.tabIndex=on?0:-1});
+  $("ptitle").textContent=sel?`Port ${sel}`:"Ports";$("all").hidden=!sel;$("phint").hidden=!!sel;$("detail").hidden=$("pform").hidden=$("qform").hidden=!sel;
+  $("plist").hidden=!!sel;if(sel)drawPort();else $("counts").hidden=true;
+  $("ports").replaceChildren(...ports.filter(p=>!sel||p.port===sel).map(p=>{const tr=row([[p.port],[link(p)],[p.inRate==null?"–":rate(p.inRate),"n"],[p.outRate==null?"–":rate(p.outRate),"n"],[size(p.rxBytes),"n"],[size(p.txBytes),"n"],[(p.rxDiscards+p.txDiscards).toLocaleString(),"n"],[(p.rxErrors??0).toLocaleString(),"n"],[p.pvid||"–","n"],[macs?macs.filter(m=>m.hw===p.hw).length:"–","n"],[extras(p)]],p.link?"":"quiet");if(p.rxErrors)tr.children[7].classList.add("err");if(!sel)tr.onclick=()=>pick(p.port);return tr}));
+  const list=shown();$("macs").replaceChildren(...list.map(m=>{const tr=row([[m.mac,"mono"],[port(m)??"Switch"],[vname(m.vlan)],[kind(m)]]);if(port(m))tr.onclick=()=>pick(port(m));return tr}));
+  $("dtitle").textContent=macs?`Devices (${macs.length})`:"Devices";$("nomacs").hidden=!!list.length;$("nomacs").textContent=!macs?"Reading the device table…":macs.length?"No devices match.":"The switch has not learned any devices yet.";drawVlans();drawFw()}
+function show(v){view=[...$("tabs").children].some(b=>b.dataset.t===v)?v:"ports";history.replaceState(null,"","#"+view);draw();if(view==="system")readFw()}
+function pick(n){sel=n;cnt=null;view="ports";history.replaceState(null,"","#ports");fillPort();draw();if(n)readCnt()}
+const readCnt=async()=>{const n=sel;try{const c=await api("counters?port="+n);if(sel===n){cnt=c;drawPort()}}catch(e){if(e instanceof BadKey)login(e.message)}};
+// ---- firmware
+async function readFw(){try{fw=await api("update");crash=await api("crash");await readSys(false);drawFw()}catch(e){if(e instanceof BadKey)login(e.message)}}
+const CAUSE={2:"read of unmapped memory",3:"write to unmapped memory",4:"unaligned read",5:"unaligned write",9:"stopped itself",10:"unknown instruction"};
+function drawFw(){if(!fw)return;const t=fw.state==="trial",same=fw.image===fw.knownGood,none=/^0+$/.test(fw.knownGood),c=crash?.crash;
+  facts("fwl",[["Running version",`Build ${fw.build} (${fw.image})`],["State",t?`On trial. Without Keep this version the switch goes back in ${span(fw.secondsLeft)}.`:fw.state==="refused"?"The last update was refused. Go back to the spare version first.":"Confirmed"],["Spare version",none?"None":same?"Same as the running version":fw.knownGood],["Running for",span(sys.uptime??0)],["TP-Link base",sys.firmware],
+    ["Last crash",c?`${CAUSE[parseInt(c.slice(16,24),16)>>2&31]||"cause "+(parseInt(c.slice(16,24),16)>>2&31)} at ${c.slice(8,16)}`:"None since power-on"]]);
+  $("fkeep").hidden=!t;$("fcopy").hidden=t||same;$("fback").hidden=none||same&&!t;$("fbar").hidden=!$("ferr").textContent&&["fkeep","fcopy","fback"].every(i=>$(i).hidden)}
+async function fwDo(f){if(busy)return;busy=true;clearTimeout(timer);$("ferr").textContent="";work("Working…");try{await f()}catch(e){if(e instanceof BadKey)login(e.message);else $("ferr").textContent=e instanceof TypeError||e.name==="AbortError"?"The switch did not answer.":e.message[0].toUpperCase()+e.message.slice(1)+"."}busy=false;work("");if(key){await readFw();poll()}}
+$("fkeep").onclick=()=>fwDo(()=>api("update/confirm","POST"));
+$("fcopy").onclick=()=>{if(confirm("Copy the running version to the spare slot? It replaces the older version there and takes about 2 minutes. The network keeps working."))fwDo(async()=>{for(let b=247;b>=0;b--){work(`Copying… ${Math.round((247-b)/2.48)}%`);await api("update/promote?block="+b,"POST")}})};
+$("fback").onclick=()=>{if(confirm("Go back to the spare version? The switch restarts, and everything connected to it loses its network for about a minute."))fwDo(async()=>{await api("update/rollback","POST");$("ferr").textContent="The switch is restarting with the spare version."})};
+$("csv").onclick=()=>save("devices.csv","text/csv","mac,port,vlan,type\n"+shown().map(m=>[m.mac,port(m)??"",m.vlan||"",m.static?"static":"learned"].join()).join("\n")+"\n");
+$("modes").onclick=e=>{if(e.target.dataset.m){mode=e.target.dataset.m;drawFace()}};
+$("tabs").onclick=e=>{if(e.target.dataset.t)show(e.target.dataset.t)};
+$("tabs").onkeydown=e=>{const d={ArrowRight:1,ArrowLeft:-1}[e.key];if(d){const b=[...$("tabs").children],n=b[(b.findIndex(x=>x.dataset.t===view)+d+b.length)%b.length];show(n.dataset.t);n.focus()}};
+function save(name,type,text){const a=el("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)}
 async function poll(){clearTimeout(timer);if(busy)return;
   try{const r=await api("ports"),t=performance.now();
-    for(const p of r.ports){const o=last?.ports.find(x=>x.port===p.port),s=last&&(t-last.t)/1000;if(o&&s>0&&p.rxBytes>=o.rxBytes&&p.txBytes>=o.txBytes){p.inRate=(p.rxBytes-o.rxBytes)/s;p.outRate=(p.txBytes-o.txBytes)/s}}
-    ports=r.ports;last={ports,t};setUndo(r.undoIn);$("status").textContent="";if(undone&&!r.undoIn&&undone<Date.now()){vlans=await api("vlans");await readFeat()}undone=undoAt;draw()}
+    for(const p of r.ports){const o=last?.ports.find(x=>x.port===p.port),s=last&&(t-last.t)/1000;if(o&&s>0&&p.rxBytes>=o.rxBytes&&p.txBytes>=o.txBytes){p.inRate=(p.rxBytes-o.rxBytes)/s;p.outRate=(p.txBytes-o.txBytes)/s;const h=hist[p.port]??=[];h.push([t,p.inRate,p.outRate]);if(h.length>240)h.shift()}}
+    ports=r.ports;last={ports,t};setUndo(r.undoIn);$("status").textContent="";if(undone&&!r.undoIn&&undone<Date.now()){vlans=await api("vlans");await readFeat()}undone=undoAt;draw();if(sel&&view==="ports")readCnt();if(view==="system"&&fw?.state==="trial")readFw()}
   catch(e){if(e instanceof BadKey)return login(e.message);$("status").textContent="Switch not responding. Retrying…"}
   if(key)timer=setTimeout(poll,document.hidden?30000:5000)}
 // Changes. The switch applies them at once but restarts with its saved settings unless "save" follows in time.
@@ -171,8 +233,7 @@ $("aform").onsubmit=async e=>{e.preventDefault();if(busy)return;const d=$("adhcp
   busy=true;clearTimeout(timer);work("Working…");try{const r=await api(call+"&undo=300","POST");
     moved=d==="1"?"The switch is getting an address from your router, look it up there. Open the switch manager at that address and choose Keep changes.":`The switch is now at ${ip}. Open http://${ip}/ and choose Keep changes.`;$("save").hidden=$("undo").hidden=true;setUndo(r.undoIn)}catch(x){err(x.message[0].toUpperCase()+x.message.slice(1)+".");busy=false;poll()}work("")};
 const snapshot=()=>{const p=k=>({port:k.port,enabled:k.enabled,speedSetting:k.speedSetting,flowControl:k.flowControl,pvid:k.pvid}),{undoIn,...f}=feat;return{type:"tl-sg1024de-settings",version:1,name:sys.name,ports:ports.map(p),vlans,features:f}};
-$("bsave").onclick=()=>{const b=snapshot(),a=document.createElement("a");
-  a.href=URL.createObjectURL(new Blob([JSON.stringify(b,null,1)],{type:"application/json"}));a.download=`${sys.name||"switch"}-${new Date().toISOString().slice(0,10)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)};
+$("bsave").onclick=()=>save(`${sys.name||"switch"}-${new Date().toISOString().slice(0,10)}.json`,"application/json",JSON.stringify(snapshot(),null,1));
 // Restoring replays the file through the normal changes, so the switch checks every value and the undo timer applies.
 function restorePlan(b){if(b?.type!=="tl-sg1024de-settings"||b.version!==1||b.ports?.length!==24||b.features?.ports?.length!==24||b.features.groups?.length!==8||!Array.isArray(b.vlans?.vlans))throw Error("This is not a settings file of this switch.");if(JSON.stringify(b)===JSON.stringify(snapshot()))return[];
   const q=[],f=b.features,n=x=>{if(!Number.isInteger(x)||x<0)throw Error("The settings file is damaged.");return x},w=x=>{if(!/^[\w.-]{0,32}$/.test(x))throw Error("The settings file is damaged.");return x},P=i=>"ports="+mask(bit(i+1));
@@ -223,17 +284,17 @@ async function scan(){$("scan").disabled=true;$("scan").textContent="Reading…"
   catch(e){if(e instanceof BadKey)login(e.message);else $("status").textContent="Could not read the device table. Try again."}
   $("scan").disabled=false;$("scan").textContent="Refresh devices"}
 function login(msg=""){clearTimeout(timer);key=nonce=null;$("app").hidden=true;$("login").hidden=false;$("hostbox").hidden=onSwitch;$("loginerr").textContent=msg;$("key").focus()}
-async function readSys(){const s=sys=await api("system");$("adhcp").value=s.dhcp;$("aip").value=s.ip;$("amask").value=s.mask;$("agw").value=s.gateway;$("adhcp").onchange();$("name").textContent=$("sname").value=s.name||"Switch";document.title=(s.name||"Switch")+" manager";$("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, firmware ${s.firmware.replace(/^.*Build (\d+).*$/,"$1")} build ${s.build}`}
+async function readSys(fill=true){const s=sys=await api("system");if(!fill)return;$("adhcp").value=s.dhcp;$("aip").value=s.ip;$("amask").value=s.mask;$("agw").value=s.gateway;$("adhcp").onchange();$("name").textContent=$("sname").value=s.name||"Switch";document.title=(s.name||"Switch")+" manager";$("about").textContent=`TL-SG1024DE at ${s.ip}, ${s.mac}, build ${s.build}`}
 async function connect(k,host,keep){
-  key=unhex(k);base=onSwitch?"":host.replace(/\/+$/,"");if(base&&!/^https?:/.test(base))base="http://"+base;nonce=last=macs=null;
+  key=unhex(k);base=onSwitch?"":host.replace(/\/+$/,"");if(base&&!/^https?:/.test(base))base="http://"+base;nonce=last=macs=fw=cnt=null;hist={};sel=0;view=location.hash.slice(1)||"ports";
   await readSys();vlans=await api("vlans");await readFeat();const store=keep?localStorage:sessionStorage;try{store.setItem("switch-key",k);store.setItem("switch-host",base)}catch{}
-  $("key").value="";$("login").hidden=true;$("app").hidden=false;await poll();scan()}
+  $("key").value="";$("login").hidden=true;$("app").hidden=false;await poll();show(view);scan()}
 $("login").querySelector("form").onsubmit=async e=>{e.preventDefault();const k=$("key").value.trim().toLowerCase(),b=e.submitter;
   if(!/^[0-9a-f]{64}$/.test(k)){$("loginerr").textContent="The key must be 64 characters, using 0-9 and a-f.";return}
   if(!onSwitch&&!$("host").value.trim()){$("loginerr").textContent="Enter the switch address.";return}
   $("loginerr").textContent="";b.disabled=true;try{await connect(k,$("host").value.trim(),$("keep").checked)}catch(x){login(x instanceof BadKey?x.message:"Could not reach the switch. Check the address and try again.")}b.disabled=false};
 $("out").onclick=()=>{for(const s of[localStorage,sessionStorage]){s.removeItem("switch-key");s.removeItem("switch-host")}login()};
-$("all").onclick=()=>{sel=0;draw()};$("find").oninput=draw;$("scan").onclick=scan;document.onvisibilitychange=()=>{if(!document.hidden&&key&&last)poll()};
+$("all").onclick=()=>pick(0);$("find").oninput=draw;$("scan").onclick=scan;document.onvisibilitychange=()=>{if(!document.hidden&&key&&last)poll()};
 {const get=n=>{try{return sessionStorage.getItem(n)??localStorage.getItem(n)}catch{return null}},k=get("switch-key"),h=get("switch-host")||"";$("host").value=h;
   if(k&&(onSwitch||h))connect(k,h,!!localStorage.getItem("switch-key")).catch(x=>login(x instanceof BadKey?x.message:"Could not reach the switch."));else login()}
 </script>
